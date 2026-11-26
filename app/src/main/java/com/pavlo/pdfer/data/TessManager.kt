@@ -140,6 +140,23 @@ class TessManager(private val appContext: Context) {
             }
         }
 
+    /** Recognize a single text line (one table cell crop). */
+    suspend fun recognizeLine(bitmap: Bitmap, quality: OcrQuality): String =
+        withContext(Dispatchers.Default) {
+            val effective = if (quality == OcrQuality.BEST && !bestAvailable()) OcrQuality.FAST else quality
+            mutex.withLock {
+                val t = engine(effective)
+                try {
+                    t.pageSegMode = TessBaseAPI.PageSegMode.PSM_SINGLE_LINE
+                    t.setImage(bitmap)
+                    t.getUTF8Text().orEmpty().trim()
+                } finally {
+                    t.clear()
+                    t.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
+                }
+            }
+        }
+
     /**
      * Recognize and return paragraphs with their bounding boxes, in reading order
      * (Tesseract orders across columns). Boxes are in [bitmap]'s pixel space.

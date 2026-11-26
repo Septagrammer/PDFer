@@ -38,6 +38,27 @@ export JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home
 Проверено 2026-11-10: debug APK и APK instrumented tests собираются, 51 JVM-тест
 проходит. Проверки интерфейса и instrumented tests на устройстве пока не выполнены.
 
+## iOS
+
+Нативное SwiftUI-приложение в `ios/` (iOS 17+, iPhone и iPad), те же функции, что на
+Android: импорт PDF (picker и «Открыть в…»), reflow-чтение, колонки, заголовки,
+формулы, картинки, поиск, настройки, просмотр оригинала. Сторонних зависимостей нет.
+
+```sh
+cd ios
+xcodegen generate          # создаёт PDFer.xcodeproj (в git не хранится)
+xcodebuild -project PDFer.xcodeproj -scheme PDFer \
+  -destination 'platform=iOS Simulator,name=iPhone 17' \
+  -derivedDataPath "$TMPDIR/pdfer-dd" build test
+```
+
+Отличие от Android: вместо Tesseract используется Apple Vision
+(`VNRecognizeTextRequest`, accurate, ревизия 3, en/ru/uk/cs). Модели не скачиваются.
+Fast и Best не переключают модели: уровень Vision `.fast` не поддерживает ru/uk/cs,
+поэтому оба режима используют `.accurate`; Best дополнительно включает языковую
+коррекцию, Fast её отключает. Vision отдаёт строки с рамками, а абзацы собирает
+`ParagraphBuilder` по вертикальным интервалам и отступам.
+
 ## Ограничения
 
 Распознавание и порядок текста на плохих много-колоночных сканах зависят от

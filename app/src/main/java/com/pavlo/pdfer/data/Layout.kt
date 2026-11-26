@@ -11,6 +11,8 @@ import kotlinx.serialization.Serializable
  */
 data class TextPara(
     val box: Rect, val text: String, val heading: Boolean = false, val lineHeightPx: Int = 0,
+    /** One table row (cells joined left to right); never a heading or a formula. */
+    val table: Boolean = false,
 )
 
 /** One ordered piece of a reflowed page: text, a heading, a formula line, or a figure. */

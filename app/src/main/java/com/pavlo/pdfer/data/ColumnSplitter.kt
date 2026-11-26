@@ -98,7 +98,10 @@ object ColumnSplitter {
             var lastSpan = -1; var gap = 0; var y = 0
             while (y < limit) {
                 val row = y * w
-                val spanning = gutterXs.any { gx -> luma(px[row + gx]) < 128 }
+                // Several dark pixels, not one: leftover scanner specks must not count as a title.
+                var dark = 0
+                for (gx in gutterXs) if (luma(px[row + gx]) < 128) dark++
+                val spanning = dark >= maxOf(3, gutterXs.size / 25)
                 if (spanning) { lastSpan = y; gap = 0 } else if (lastSpan >= 0) {
                     gap++; if (gap > h * 0.04f) break
                 }

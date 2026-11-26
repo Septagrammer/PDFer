@@ -73,22 +73,27 @@ object ImagePrep {
         val w = small.width; val h = small.height
         val px = IntArray(w * h)
         small.getPixels(px, 0, w, 0, 0, w, h)
-        val threshold = otsuThreshold(px)
+        // Unevenly lit scans: without flattening, Otsu marks the shaded side as "ink" and the
+        // row-peakiness score then locks onto the shading instead of the text lines.
+        flattenBackground(px, w, h)
+        if (small != gray) small.recycle()
+        val flat = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+        val threshold = inkThreshold(px)
 
         var bestAngle = 0f
-        var bestScore = scoreRows(small, threshold)
+        var bestScore = scoreRows(flat, threshold)
         var a = -4f
         val buf = IntArray(w * h)
         while (a <= 4f) {
             if (a != 0f) {
-                val r = rotateWhite(small, a)
+                val r = rotateWhite(flat, a)
                 val s = scoreRows(r, threshold, buf)
                 if (s > bestScore) { bestScore = s; bestAngle = a }
                 r.recycle()
             }
             a += 0.5f
         }
-        if (small != gray) small.recycle()
+        flat.recycle()
         return bestAngle
     }
 
@@ -117,6 +122,13 @@ object ImagePrep {
         return if (total == 0L) 0.0 else sumSq / total
     }
 
+    /**
+     * Threshold for a background-flattened page (paper ~255). Plain Otsu on a sparse page
+     * (few lines, lots of paper) splits shades of paper instead of ink from paper and lands
+     * far too high, turning faint shading black; clamping keeps it in the ink/paper valley.
+     */
+    internal fun inkThreshold(px: IntArray): Int = otsuThreshold(px).coerceIn(90, 165)
+
     internal fun otsuThreshold(px: IntArray): Int {
         val hist = IntArray(256)
         for (p in px) if (Color.alpha(p) > 0) hist[luma(p)]++
@@ -141,11 +153,190 @@ object ImagePrep {
         val w = gray.width; val h = gray.height
         val px = IntArray(w * h)
         gray.getPixels(px, 0, w, 0, 0, w, h)
-        val thr = otsuThreshold(px)
+        flattenBackground(px, w, h)
+        val thr = inkThreshold(px)
         val black = Color.BLACK; val white = Color.WHITE
         for (i in px.indices) {
             px[i] = if (Color.alpha(px[i]) > 0 && luma(px[i]) < thr) black else white
         }
+        despeckle(px, w, h, speckleArea(w))
+        removeRules(px, w, h)
+        despeckle(px, w, h, speckleArea(w))
+        clearBorder(px, w, h)
         return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    /**
+     * Flat-field correction for unevenly lit scans. A single global Otsu threshold turns the
+     * dark side of a shaded page solid black (and the text on it unreadable). The paper
+     * brightness is estimated per 32 px cell (75th percentile of luma, so text ink does not
+     * pull it down), widened by a 5x5-cell max filter, smoothed, and every pixel is divided
+     * by it. Floored at [MIN_PAPER] so genuinely dark regions (figures) stay dark.
+     */
+    internal fun flattenBackground(px: IntArray, w: Int, h: Int) {
+        val cell = 32
+        val cw = (w + cell - 1) / cell; val ch = (h + cell - 1) / cell
+        if (cw < 2 || ch < 2) return
+        val bg = FloatArray(cw * ch)
+        val hist = IntArray(256)
+        for (cy in 0 until ch) for (cx in 0 until cw) {
+            java.util.Arrays.fill(hist, 0)
+            var n = 0
+            for (y in cy * cell until minOf(h, (cy + 1) * cell)) for (x in cx * cell until minOf(w, (cx + 1) * cell)) {
+                hist[luma(px[y * w + x])]++; n++
+            }
+            val target = n * 0.25f
+            var acc = 0; var v = 255
+            while (v > 0) { acc += hist[v]; if (acc >= target) break; v-- }
+            bg[cy * cw + cx] = v.toFloat()
+        }
+        val widened = FloatArray(cw * ch)
+        for (cy in 0 until ch) for (cx in 0 until cw) {
+            var m = 0f
+            for (dy in -2..2) for (dx in -2..2) {
+                val x = cx + dx; val y = cy + dy
+                if (x in 0 until cw && y in 0 until ch && bg[y * cw + x] > m) m = bg[y * cw + x]
+            }
+            widened[cy * cw + cx] = m
+        }
+        val smooth = FloatArray(cw * ch)
+        for (cy in 0 until ch) for (cx in 0 until cw) {
+            var sum = 0f; var n = 0
+            for (dy in -1..1) for (dx in -1..1) {
+                val x = cx + dx; val y = cy + dy
+                if (x in 0 until cw && y in 0 until ch) { sum += widened[y * cw + x]; n++ }
+            }
+            smooth[cy * cw + cx] = sum / n
+        }
+        for (y in 0 until h) {
+            // bilinear sample of the cell grid at cell centres
+            val fy = ((y + 0.5f) / cell - 0.5f).coerceIn(0f, ch - 1f)
+            val y0 = fy.toInt(); val y1 = minOf(y0 + 1, ch - 1); val ty = fy - y0
+            for (x in 0 until w) {
+                val fx = ((x + 0.5f) / cell - 0.5f).coerceIn(0f, cw - 1f)
+                val x0 = fx.toInt(); val x1 = minOf(x0 + 1, cw - 1); val tx = fx - x0
+                val top = smooth[y0 * cw + x0] * (1 - tx) + smooth[y0 * cw + x1] * tx
+                val bot = smooth[y1 * cw + x0] * (1 - tx) + smooth[y1 * cw + x1] * tx
+                val paper = maxOf(MIN_PAPER, top * (1 - ty) + bot * ty)
+                val g = (luma(px[y * w + x]) * 255f / paper).toInt().coerceIn(0, 255)
+                px[y * w + x] = Color.rgb(g, g, g)
+            }
+        }
+    }
+
+    private const val MIN_PAPER = 150f
+
+    /**
+     * Erases table/box ruling lines from a binarized buffer: horizontal black runs longer than
+     * ~3% of the page width and vertical runs longer than ~3% of its height are not text
+     * (the longest horizontal stroke of a glyph is a small fraction of that). Ruling lines
+     * make Tesseract's layout analysis treat the whole table as a graphic and return nothing.
+     */
+    // Irregular positions so the samples do not all land on crossings of a regular grid.
+    private val SAMPLE_FRACTIONS = listOf(0.113f, 0.231f, 0.347f, 0.463f, 0.571f, 0.689f, 0.797f, 0.913f)
+
+    internal fun removeRules(px: IntArray, w: Int, h: Int) {
+        val black = Color.BLACK
+        val minH = (w * 0.03f).toInt().coerceAtLeast(40)
+        val minV = (h * 0.03f).toInt().coerceAtLeast(40)
+        val maxThick = (w * 14f / 2300f).toInt().coerceAtLeast(6)
+        val mark = BooleanArray(w * h)
+        // A long run is a ruling line only if it is thin where it is crossed vertically
+        // (horizontally for vertical runs), judged by the median of five samples so that crossings
+        // with perpendicular rules do not hide a line; merged blurry glyph rows are thick there.
+        fun thickV(x: Int, y: Int): Int {
+            var a = y; var b = y
+            while (a > 0 && px[(a - 1) * w + x] == black && y - a < maxThick * 3) a--
+            while (b < h - 1 && px[(b + 1) * w + x] == black && b - y < maxThick * 3) b++
+            return b - a + 1
+        }
+        fun thickH(x: Int, y: Int): Int {
+            var a = x; var b = x
+            while (a > 0 && px[y * w + a - 1] == black && x - a < maxThick * 3) a--
+            while (b < w - 1 && px[y * w + b + 1] == black && b - x < maxThick * 3) b++
+            return b - a + 1
+        }
+        for (y in 0 until h) {
+            var x = 0
+            while (x < w) {
+                if (px[y * w + x] == black) {
+                    val s = x
+                    while (x < w && px[y * w + x] == black) x++
+                    if (x - s >= minH) {
+                        val samples = SAMPLE_FRACTIONS.map { thickV(s + ((x - s) * it).toInt(), y) }.sorted()
+                        if (samples[samples.size / 2] <= maxThick) for (k in s until x) mark[y * w + k] = true
+                    }
+                } else x++
+            }
+        }
+        for (x in 0 until w) {
+            var y = 0
+            while (y < h) {
+                if (px[y * w + x] == black) {
+                    val s = y
+                    while (y < h && px[y * w + x] == black) y++
+                    if (y - s >= minV) {
+                        val samples = SAMPLE_FRACTIONS.map { thickH(x, s + ((y - s) * it).toInt()) }.sorted()
+                        if (samples[samples.size / 2] <= maxThick) for (k in s until y) mark[k * w + x] = true
+                    }
+                } else y++
+            }
+        }
+        for (i in px.indices) if (mark[i]) px[i] = Color.WHITE
+    }
+
+    /** Whites out a 2% frame: scanner edges and deskew wedges are never document text. */
+    internal fun clearBorder(px: IntArray, w: Int, h: Int) {
+        val bx = (w * 0.02f).toInt(); val by = (h * 0.02f).toInt()
+        for (y in 0 until h) {
+            val edgeY = y < by || y >= h - by
+            for (x in 0 until w) if (edgeY || x < bx || x >= w - bx) px[y * w + x] = Color.WHITE
+        }
+    }
+
+    /** Largest isolated black blob (px) treated as scanner dust, scaled to the page width. */
+    internal fun speckleArea(width: Int): Int {
+        val k = width / 2300f
+        return (12f * k * k).toInt().coerceAtLeast(3)
+    }
+
+    /**
+     * Removes 8-connected black components smaller than [minArea] pixels from a binarized
+     * buffer (black = opaque black, anything else white). Salt-and-pepper dust otherwise
+     * makes Tesseract's layout analysis discard whole text blocks as noise.
+     */
+    internal fun despeckle(px: IntArray, w: Int, h: Int, minArea: Int) {
+        if (minArea <= 1) return
+        val black = Color.BLACK
+        val seen = ByteArray(w * h)
+        var stack = IntArray(1024)
+        val small = IntArray(minArea)
+        for (start in px.indices) {
+            if (px[start] != black || seen[start].toInt() != 0) continue
+            var sp = 0
+            stack[sp++] = start; seen[start] = 1
+            var count = 0
+            while (sp > 0) {
+                val cur = stack[--sp]
+                if (count < minArea) small[count] = cur
+                count++
+                val cx = cur % w; val cy = cur / w
+                for (dy in -1..1) {
+                    val ny = cy + dy
+                    if (ny < 0 || ny >= h) continue
+                    for (dx in -1..1) {
+                        val nx = cx + dx
+                        if (nx < 0 || nx >= w || (dx == 0 && dy == 0)) continue
+                        val ni = ny * w + nx
+                        if (px[ni] == black && seen[ni].toInt() == 0) {
+                            seen[ni] = 1
+                            if (sp == stack.size) stack = stack.copyOf(stack.size * 2)
+                            stack[sp++] = ni
+                        }
+                    }
+                }
+            }
+            if (count < minArea) for (i in 0 until count) px[small[i]] = Color.WHITE
+        }
     }
 }

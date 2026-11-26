@@ -8,12 +8,13 @@ import androidx.lifecycle.viewModelScope
 import com.pavlo.pdfer.PdferApp
 import com.pavlo.pdfer.data.ColumnSplitter
 import com.pavlo.pdfer.data.DocumentRef
-import com.pavlo.pdfer.data.FigureFinder
 import com.pavlo.pdfer.data.ImagePrep
 import com.pavlo.pdfer.data.LibraryRepository
 import com.pavlo.pdfer.data.MathText
 import com.pavlo.pdfer.data.OcrQuality
+import com.pavlo.pdfer.data.AnalyzedPara
 import com.pavlo.pdfer.data.PageElement
+import com.pavlo.pdfer.data.PagePipeline
 import com.pavlo.pdfer.data.PdfPageSource
 import com.pavlo.pdfer.data.ReaderSettings
 import com.pavlo.pdfer.data.Reflow
@@ -181,88 +182,21 @@ class ReaderViewModel(
         library.cachedLayout(docId, index, v)?.let { return it.toElements() }
 
         val rendered = renderPage(index)
-        val angle = if (s.enhance) {
-            withContext(Dispatchers.Default) { ImagePrep.estimateSkewDegrees(rendered) }
-        } else 0f
-        val aligned =
-            if (abs(angle) >= ImagePrep.MIN_SKEW) {
-                withContext(Dispatchers.Default) { ImagePrep.rotate(rendered, angle).also { rendered.recycle() } }
-            } else rendered
-        val ocrBmp = if (s.enhance) withContext(Dispatchers.Default) { ImagePrep.binarize(aligned) } else aligned
-
-        // Split into text columns ourselves and OCR each left-to-right, so reading order
-        // is guaranteed even when columns' lines align (where Tesseract reads across).
-        // A full-width header (spanning title) is OCR'd whole above the columns.
-        val layout = withContext(Dispatchers.Default) { ColumnSplitter.analyze(ocrBmp) }
-        val paras = if (layout.columns.size <= 1) {
-            tess.recognizeParas(ocrBmp, s.quality)
-        } else {
-            val acc = ArrayList<TextPara>()
-            val top = layout.headerBottomPx.coerceIn(0, ocrBmp.height - 1)
-            if (top > 8) {
-                val header = withContext(Dispatchers.Default) {
-                    Bitmap.createBitmap(ocrBmp, 0, 0, ocrBmp.width, top)
-                }
-                acc += tess.recognizeParas(header, s.quality)   // header boxes are already page coords
-                header.recycle()
-            }
-            val colH = ocrBmp.height - top
-            for (band in layout.columns) {
-                val sub = withContext(Dispatchers.Default) {
-                    Bitmap.createBitmap(ocrBmp, band.first, top, band.last - band.first + 1, colH)
-                }
-                tess.recognizeParas(sub, s.quality).forEach {
-                    acc += it.copy(box = Rect(it.box.left + band.first, it.box.top + top, it.box.right + band.first, it.box.bottom + top))
-                }
-                sub.recycle()
-            }
-            acc
-        }
-        if (ocrBmp !== aligned) ocrBmp.recycle()
-        // Decide headings against PAGE-wide medians (consistent across columns). A heading
-        // is either clearly taller than body text, OR a short standalone line (not a
-        // full-width body paragraph) that is at least slightly taller than body — OCR
-        // line-height measurement is noisy, so the "short line" signal adds robustness.
-        // Body = multi-line paragraphs (≥ ~2 lines); their medians define "normal" text,
-        // unpolluted by single-line headings/captions that would otherwise skew it.
-        val body = paras.filter { it.lineHeightPx > 0 && it.box.height() >= it.lineHeightPx * 1.8f }
-        val pool = body.ifEmpty { paras.filter { it.lineHeightPx > 0 } }
-        val heights = pool.map { it.lineHeightPx }.sorted()
-        val median = if (heights.isEmpty()) 0 else heights[heights.size / 2]
-        val widths = pool.map { it.box.width() }.sorted()
-        val medianW = if (widths.isEmpty()) 0 else widths[widths.size / 2]
-        fun isHeading(p: TextPara): Boolean {
-            if (median <= 0 || p.lineHeightPx <= 0) return false
-            val tall = p.lineHeightPx >= median * 1.3f
-            val shortLine = medianW > 0 && p.box.width() < medianW * 0.6f
-            val singleLine = p.box.height() < median * 2f
-            return tall || (shortLine && singleLine && p.lineHeightPx >= median * 1.05f)
-        }
-        val resolved = paras.mapNotNull { p ->
-            val collapsed = Reflow.collapse(p.text)
-            if (collapsed.isEmpty()) return@mapNotNull null
-            val heading = isHeading(p)
-            // Headings stay headings; only non-heading lines are tested for formula-ness.
-            ResolvedPara(p.box, collapsed, !heading && MathText.isFormulaLike(collapsed), heading)
-        }
+        val page = PagePipeline.analyze(rendered, s.quality, s.enhance, tess)
+        val aligned = page.aligned
+        val resolved = page.paras
 
         val stored = withContext(Dispatchers.Default) {
-            val figures = FigureFinder.find(aligned, resolved.map { it.box })
-            buildStored(index, v, resolved, figures, aligned)
+            buildStored(index, v, resolved, page.figures, aligned)
         }
         aligned.recycle()
         library.saveLayout(docId, index, v, stored)
         return stored.toElements()
     }
 
-    /** A paragraph after collapsing line wraps, flagged as formula and/or heading. */
-    private data class ResolvedPara(
-        val box: Rect, val text: String, val formula: Boolean, val heading: Boolean = false,
-    )
-
     /** Crop figures from the aligned color page and interleave them with paragraphs by reading order. */
     private fun buildStored(
-        index: Int, variant: String, paras: List<ResolvedPara>, figures: List<Rect>, aligned: Bitmap,
+        index: Int, variant: String, paras: List<AnalyzedPara>, figures: List<Rect>, aligned: Bitmap,
     ): StoredPage {
         val keyed = ArrayList<Pair<Double, StoredElement>>()
         paras.forEachIndexed { i, p ->
