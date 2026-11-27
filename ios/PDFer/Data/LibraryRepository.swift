@@ -125,6 +125,14 @@ actor LibraryRepository {
         return doc
     }
 
+    /// Stores the detected languages. With `onlyIfEmpty` the first detection wins.
+    func setLanguages(_ id: String, _ languages: [String], onlyIfEmpty: Bool = true) throws {
+        guard let existing = docs.first(where: { $0.id == id }), !languages.isEmpty else { return }
+        if onlyIfEmpty, !(existing.languages ?? []).isEmpty { return }
+        guard existing.languages != languages else { return }
+        try persist(docs.map { var d = $0; if d.id == id { d.languages = languages }; return d })
+    }
+
     func touch(_ id: String, now: Double) throws {
         guard let existing = docs.first(where: { $0.id == id }), now >= existing.lastOpenedAt else { return }
         try persist(docs.map { var d = $0; if d.id == id { d.lastOpenedAt = now }; return d })

@@ -40,6 +40,13 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
+    // The shared OCR ground truth (repo-root testdata/ocr-languages.json) is read by the
+    // instrumented tests straight from the repo, not duplicated.
+    sourceSets {
+        getByName("androidTest") {
+            assets.srcDir("../testdata")
+        }
+    }
     // tessdata_fast files are already compressed enough; keep them uncompressed
     // so we can copy them out fast, but don't re-compress.
     androidResources {
@@ -63,6 +70,8 @@ dependencies {
     implementation(libs.androidx.documentfile)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.tesseract4android)
+    // On-device language identification (bundled model, no Play services needed).
+    implementation("com.google.mlkit:language-id:17.0.6")
     debugImplementation(libs.androidx.ui.tooling)
 
     testImplementation(libs.junit)

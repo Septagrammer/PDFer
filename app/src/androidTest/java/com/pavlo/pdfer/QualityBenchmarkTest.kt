@@ -108,6 +108,7 @@ class QualityBenchmarkTest {
             val res = analyze(page, variant, "prose_$name", 11 + vi)
             val cer = ScanCorpus.cer(paras.joinToString(" "), res.text())
             atMost("prose-$name", variant, "cer", cer, min.getValue(variant))
+            if (name == "en") assertTrue("Cyrillic look-alike in English prose: ${res.text().take(200)}", res.text().none { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.CYRILLIC })
             res.aligned.recycle(); page.recycle()
         }
     }
@@ -193,9 +194,12 @@ class QualityBenchmarkTest {
                 if (m != null) { matched++; cursor = m.range.last + 1 }
             }
             val found = expected.count { Regex("(?<![\\p{L}\\d])" + Regex.escape(it) + "(?![\\p{L}\\d])", RegexOption.IGNORE_CASE).containsMatchIn(text) }
-            val lo = if (variant == "clean") 0.95 else 0.8
+            val lo = if (variant == "clean") 0.95 else 0.9
             atLeast(cat, variant, "cells_found", found.toDouble() / expected.size, lo)
             atLeast(cat, variant, "row_major_order", matched.toDouble() / expected.size, lo)
+            // No rule/box debris paragraphs may survive (they used to come back as "| | - - ‘|").
+            val junk = res.paras.count { p -> p.text.count { it.isLetterOrDigit() } * 2 <= p.text.count { !it.isWhitespace() } && p.text.length > 2 }
+            atMost(cat, variant, "debris_paras", junk.toDouble(), 0.0)
             val rowsOnePara = tableRows.count { row ->
                 res.paras.any { p ->
                     var cur = 0
@@ -205,7 +209,7 @@ class QualityBenchmarkTest {
                     }
                 }
             }
-            atLeast(cat, variant, "rows_as_lines", rowsOnePara.toDouble() / tableRows.size, if (variant == "clean") 0.95 else 0.5)
+            atLeast(cat, variant, "rows_as_lines", rowsOnePara.toDouble() / tableRows.size, if (variant == "clean") 0.95 else 0.8)   // scan: one cell ("seedless" read as "seediess") is a plain OCR error, 5 of 6 rows
             res.aligned.recycle(); page.recycle()
         }
     }
@@ -236,6 +240,7 @@ class QualityBenchmarkTest {
             atLeast("formulas", variant, "classified", flagged.toDouble() / formulas.size, if (variant == "clean") 0.9 else 0.7)
             atLeast("formulas", variant, "exact", exact.toDouble() / formulas.size, 0.1)
             atMost("formulas", variant, "cer", cerSum / formulas.size, if (variant == "clean") 0.6 else 0.7)
+            assertTrue("Cyrillic look-alike in formulas: ${res.text()}", res.text().none { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.CYRILLIC })
             Log.i("BENCH", "BENCH formulas $variant ocr=" + res.paras.joinToString(" | ") { (if (it.formula) "F:" else "P:") + it.text })
             res.aligned.recycle(); page.recycle()
         }

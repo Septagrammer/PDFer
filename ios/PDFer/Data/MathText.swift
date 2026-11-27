@@ -19,12 +19,18 @@ enum MathText {
     static func isFormulaLike(_ s: String) -> Bool {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         if t.count < 3 { return false }
-        var letters = 0, digits = 0, sym = 0
+        var letters = 0, digits = 0, sym = 0, prose = 0
         for c in t {
-            if c.isLetter { letters += 1 }
+            if c.isLetter {
+                letters += 1
+                switch ScriptGroup.ofChar(c) { case .cjk, .hangul, .arabic, .devanagari: prose += 1; default: break }
+            }
             else if c.isDigit { digits += 1 }
             else if symbols.contains(c) || brackets.contains(c) { sym += 1 }
         }
+        // CJK, Hangul, Arabic and Devanagari letters never occur in formulas; such a line is prose
+        // (e.g. "第3章 (概要)"), however many digits or brackets it has.
+        if prose >= 2 { return false }
         if sym == 0 { return false }
         let total = letters + digits + sym
         if total == 0 { return false }

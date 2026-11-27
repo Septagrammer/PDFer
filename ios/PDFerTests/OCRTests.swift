@@ -2,8 +2,12 @@ import XCTest
 @testable import PDFer
 
 final class OCRTests: XCTestCase {
-    func testSupportedLanguagesCoverAllFour() {
-        XCTAssertEqual(OCREngine.supportedLanguages(), ["en-US", "ru-RU", "uk-UA", "cs-CZ"])
+    func testSupportedLanguagesCoverAll22() {
+        let supported = Set(OCREngine.supportedLanguages())
+        // en, ru, uk, cs are available on every supported OS; the rest are runtime-filtered.
+        for v in ["en-US", "ru-RU", "uk-UA", "cs-CZ"] { XCTAssertTrue(supported.contains(v)) }
+        print("OCR LANGUAGES supported=\(OCRLanguages.supportedCodes.count) missing=\(OCRLanguages.all.map { $0.code }.filter { !OCRLanguages.supportedCodes.contains($0) })")
+        XCTAssertEqual(OCRLanguages.all.count, 22)
     }
 
     func testVisionRecognizesRenderedEnglishText() async throws {

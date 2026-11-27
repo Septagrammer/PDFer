@@ -28,6 +28,12 @@ data class ReaderSettings(
 ) {
     /** Cache/OCR variant key — text recognized with different options is cached separately. */
     val ocrVariant: String get() = "${quality.name.lowercase()}_${if (enhance) "e1" else "e0"}"
+
+    /**
+     * The key actually used for the per-page caches: options plus the document's language set
+     * ("fast_e1_cs-en"). Caches written by the old fixed four-language engine ("fast_e1") never match.
+     */
+    fun ocrVariant(languages: Collection<String>): String = "${ocrVariant}_${Languages.key(languages)}"
 }
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore("reader_settings")

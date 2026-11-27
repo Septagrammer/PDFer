@@ -4,11 +4,21 @@ import XCTest
 final class ReaderSettingsTests: XCTestCase {
     private func variant(_ q: OcrQuality, _ e: Bool) -> String { ReaderSettings(quality: q, enhance: e).ocrVariant }
 
+    private var tag: String { OCRLanguages.cacheTag }
+
     func testExactFormat() {
-        XCTAssertEqual(variant(.fast, true), "fast_e1")
-        XCTAssertEqual(variant(.fast, false), "fast_e0")
-        XCTAssertEqual(variant(.best, true), "best_e1")
-        XCTAssertEqual(variant(.best, false), "best_e0")
+        XCTAssertEqual(variant(.fast, true), "fast_e1_\(tag)")
+        XCTAssertEqual(variant(.fast, false), "fast_e0_\(tag)")
+        XCTAssertEqual(variant(.best, true), "best_e1_\(tag)")
+        XCTAssertEqual(variant(.best, false), "best_e0_\(tag)")
+    }
+    func testLanguageSetIsPartOfTheKey() {
+        let s = ReaderSettings()
+        let old4 = s.ocrVariant(languages: ["en", "ru", "uk", "cs"])
+        XCTAssertNotEqual(old4, s.ocrVariant(languages: OCRLanguages.all.map { $0.code }))
+        XCTAssertNotEqual(old4, "fast_e1")   // key written before language sets existed
+        XCTAssertEqual(s.ocrVariant(languages: ["cs", "en"]), s.ocrVariant(languages: ["en", "cs"]))
+        XCTAssertNotEqual(s.ocrVariant(languages: ["en"]), s.ocrVariant(languages: ["en", "cs"]))
     }
     func testAllFourDistinct() {
         let set: Set<String> = [variant(.fast, true), variant(.fast, false), variant(.best, true), variant(.best, false)]
@@ -23,7 +33,7 @@ final class ReaderSettingsTests: XCTestCase {
     }
     func testDefaults() {
         let s = ReaderSettings()
-        XCTAssertEqual(s.ocrVariant, "fast_e1")
+        XCTAssertEqual(s.ocrVariant, "fast_e1_\(tag)")
         XCTAssertEqual(s.theme, .light)
         XCTAssertFalse(s.justify)
     }

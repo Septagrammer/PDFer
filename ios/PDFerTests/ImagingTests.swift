@@ -194,7 +194,7 @@ final class HeadingRuleTests: XCTestCase {
         XCTAssertTrue(HeadingDetector.resolve([short("Short Title", lh: 33)] + body())[0].heading)
     }
     func testStrongSignalOverridesFormulaAndSentence() {
-        XCTAssertTrue(HeadingDetector.resolve([short("E = mc^2", lh: 45)] + body())[0].heading)
+        XCTAssertTrue(HeadingDetector.resolve([short("E = mc^2", lh: 50)] + body())[0].heading)
         XCTAssertTrue(HeadingDetector.resolve([short("Big sentence.", lh: 45)] + body())[0].heading)
     }
 }

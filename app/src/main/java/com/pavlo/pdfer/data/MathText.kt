@@ -20,6 +20,8 @@ object MathText {
     fun isFormulaLike(s: String): Boolean {
         val t = s.trim()
         if (t.length < 3) return false
+        // Two or more Han/kana/Hangul/Arabic/Devanagari letters: prose or a heading, never a formula.
+        if (t.codePoints().filter { ScriptText.isNonLatinLetter(it) }.count() >= 2) return false
         var letters = 0; var digits = 0; var sym = 0
         for (c in t) when {
             c.isLetter() -> letters++

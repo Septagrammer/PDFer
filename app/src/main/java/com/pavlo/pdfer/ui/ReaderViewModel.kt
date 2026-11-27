@@ -10,6 +10,10 @@ import com.pavlo.pdfer.data.ColumnSplitter
 import com.pavlo.pdfer.data.DocumentRef
 import com.pavlo.pdfer.data.ImagePrep
 import com.pavlo.pdfer.data.LibraryRepository
+import com.pavlo.pdfer.data.Languages
+import com.pavlo.pdfer.data.ModelStatus
+import com.pavlo.pdfer.data.SearchFold
+import com.pavlo.pdfer.data.AnalyzedPage
 import com.pavlo.pdfer.data.MathText
 import com.pavlo.pdfer.data.OcrQuality
 import com.pavlo.pdfer.data.AnalyzedPara
@@ -94,13 +98,21 @@ class ReaderViewModel(
     private val _highlight = MutableStateFlow<String?>(null)
     val highlight: StateFlow<String?> = _highlight.asStateFlow()
 
+    /** Detected document languages (ISO codes); empty until the first page has been analyzed. */
+    private val _languages = MutableStateFlow(doc?.languages ?: emptyList())
+    val languages: StateFlow<List<String>> = _languages.asStateFlow()
+
+    /** Model downloads / missing models, for the banner and the settings sheet. */
+    val modelStatus: StateFlow<ModelStatus> = tess.status
+
     private val _progressError = MutableStateFlow<String?>(null)
     val progressError: StateFlow<String?> = _progressError.asStateFlow()
 
     fun dismissProgressError() { _progressError.value = null }
 
     private var current = ReaderSettings()
-    private var variant = current.ocrVariant
+    private var variant = current.ocrVariant(_languages.value)
+    private val languageMutex = Mutex()   // only one page may run first-time language detection
     private var settingsLoaded = false
 
     private val renderMutex = Mutex()   // PdfRenderer allows only one open page at a time
@@ -126,16 +138,14 @@ class ReaderViewModel(
                     variant = newVariant
                     loadPage(_page.value)   // re-OCR with the new options
                 }
-                val needBest = s.quality == OcrQuality.BEST &&
-                    withContext(Dispatchers.Default) { !tess.bestAvailable() }
-                if (needBest) downloadBest()
+                maybeDownloadBest()
             }
         }
     }
 
-    private fun effectiveVariant(s: ReaderSettings): String {
-        val q = if (s.quality == OcrQuality.BEST && !tess.bestAvailable()) OcrQuality.FAST else s.quality
-        return "${q.name.lowercase()}_${if (s.enhance) "e1" else "e0"}"
+    private fun effectiveVariant(s: ReaderSettings, langs: List<String> = _languages.value): String {
+        val q = if (s.quality == OcrQuality.BEST && !tess.bestAvailable(langs.ifEmpty { Languages.bundled })) OcrQuality.FAST else s.quality
+        return s.copy(quality = q).ocrVariant(langs)
     }
 
     // --- navigation ---
@@ -178,19 +188,43 @@ class ReaderViewModel(
      */
     private suspend fun ocrLayout(index: Int): List<PageElement> {
         val s = current
-        val v = effectiveVariant(s)
+        val known = _languages.value
+        if (known.isNotEmpty()) return ocrWithLanguages(index, s, known)
+        // First page of the document: detect the language once; concurrent page loads wait for it.
+        return languageMutex.withLock {
+            val again = _languages.value
+            if (again.isNotEmpty()) return@withLock ocrWithLanguages(index, s, again)
+            val rendered = renderPage(index)
+            val page = PagePipeline.analyze(rendered, s.quality, s.enhance, tess, null)
+            val det = page.detection
+            if (det != null && !det.detectionModelsMissing && page.languages.isNotEmpty()) {
+                _languages.value = page.languages
+                runCatching { library.setLanguages(docId, page.languages) }
+                variant = effectiveVariant(current)
+                maybeDownloadBest()
+            }
+            finishPage(index, effectiveVariant(s, page.languages), page)
+        }
+    }
+
+    private suspend fun ocrWithLanguages(index: Int, s: ReaderSettings, langs: List<String>): List<PageElement> {
+        val v = effectiveVariant(s, langs)
         library.cachedLayout(docId, index, v)?.let { return it.toElements() }
-
         val rendered = renderPage(index)
-        val page = PagePipeline.analyze(rendered, s.quality, s.enhance, tess)
-        val aligned = page.aligned
-        val resolved = page.paras
+        val page = PagePipeline.analyze(rendered, s.quality, s.enhance, tess, langs)
+        return finishPage(index, v, page)
+    }
 
+    /** Crop figures, cache the layout (unless models were missing: a degraded read must not stick) and return it. */
+    private suspend fun finishPage(index: Int, v: String, page: AnalyzedPage): List<PageElement> {
+        val aligned = page.aligned
         val stored = withContext(Dispatchers.Default) {
-            buildStored(index, v, resolved, page.figures, aligned)
+            buildStored(index, v, page.paras, page.figures, aligned)
         }
         aligned.recycle()
-        library.saveLayout(docId, index, v, stored)
+        val st = tess.status.value
+        val degraded = st is ModelStatus.Missing && !st.best
+        if (!degraded) library.saveLayout(docId, index, v, stored)
         return stored.toElements()
     }
 
@@ -318,11 +352,21 @@ class ReaderViewModel(
 
     // --- best models ---
 
+    /** Start the background tessdata_best download for the document's languages when Best is selected. */
+    private fun maybeDownloadBest() {
+        val langs = _languages.value
+        if (current.quality != OcrQuality.BEST || langs.isEmpty()) return
+        if (tess.bestAvailable(langs)) return
+        downloadBest()
+    }
+
     private fun downloadBest() {
         if (_bestDownload.value is DownloadState.Running) return
+        val langs = _languages.value.ifEmpty { Languages.bundled }
         downloadJob = viewModelScope.launch {
             _bestDownload.value = DownloadState.Running(0f)
-            val ok = tess.downloadBest { f -> _bestDownload.value = DownloadState.Running(f) }
+            val missing = tess.provision(OcrQuality.BEST, langs, includeFast = false) { f -> _bestDownload.value = DownloadState.Running(f) }
+            val ok = missing == null
             _bestDownload.value = if (ok) DownloadState.Done else DownloadState.Failed
             if (ok && current.quality == OcrQuality.BEST) {
                 variant = effectiveVariant(current)
@@ -331,7 +375,16 @@ class ReaderViewModel(
         }
     }
 
-    fun retryBestDownload() = downloadBest()
+    /** Retry button: forget earlier download failures, fetch again, and re-read the current page. */
+    fun retryModels() {
+        tess.allowRetry()
+        tess.clearStatus()
+        if (_bestDownload.value is DownloadState.Failed) _bestDownload.value = DownloadState.Idle
+        maybeDownloadBest()
+        loadPage(_page.value)
+    }
+
+    fun retryBestDownload() = retryModels()
 
     // --- full-text search ---
 
@@ -351,8 +404,8 @@ class ReaderViewModel(
                 } catch (e: Exception) {
                     ""
                 }
-                val idx = text.indexOf(q, ignoreCase = true)
-                if (idx >= 0) hits += SearchHit(p, buildSnippet(text, idx, q.length))
+                val m = SearchFold.matches(text, q).firstOrNull()
+                if (m != null) hits += SearchHit(p, buildSnippet(text, m.first, m.last + 1 - m.first))
             }
             _searchState.value = SearchState.Results(q, hits)
         }

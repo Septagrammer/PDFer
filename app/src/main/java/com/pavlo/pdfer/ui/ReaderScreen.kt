@@ -77,7 +77,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pavlo.pdfer.PdferApp
+import com.pavlo.pdfer.data.Languages
 import com.pavlo.pdfer.data.MathText
+import com.pavlo.pdfer.data.ModelStatus
+import com.pavlo.pdfer.data.ScriptText
+import com.pavlo.pdfer.data.SearchFold
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextDirection
 import com.pavlo.pdfer.data.OcrQuality
 import com.pavlo.pdfer.data.PageElement
 import com.pavlo.pdfer.data.Script
@@ -100,6 +107,8 @@ fun ReaderScreen(app: PdferApp, docId: String, onBack: () -> Unit) {
     val searchState by vm.searchState.collectAsState()
     val highlight by vm.highlight.collectAsState()
     val progressError by vm.progressError.collectAsState()
+    val languages by vm.languages.collectAsState()
+    val modelStatus by vm.modelStatus.collectAsState()
 
     var showSettings by remember { mutableStateOf(false) }
     var showOriginal by remember { mutableStateOf(false) }
@@ -149,6 +158,8 @@ fun ReaderScreen(app: PdferApp, docId: String, onBack: () -> Unit) {
                 }
             }
         }
+
+        ModelBanner(modelStatus, palette, vm::retryModels)
 
         // Body: search results take over when searching, otherwise the page text
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -210,6 +221,7 @@ fun ReaderScreen(app: PdferApp, docId: String, onBack: () -> Unit) {
         SettingsSheet(
             settings = settings,
             bestDownload = bestDownload,
+            languages = languages,
             onChange = { scope.launch { app.settings.update(it) } },
             onRetryBest = vm::retryBestDownload,
             onDismiss = { showSettings = false },
@@ -251,6 +263,7 @@ private fun PageBody(
                 for (el in content.elements) {
                     when (el) {
                         is PageElement.Heading -> Text(
+                            style = directionStyle(el.text),
                             text = if (highlight == null) mathStyled(el.text, (settings.fontSizeSp * 1.5f).toInt())
                             else highlighted(el.text, highlight),
                             color = palette.text,
@@ -261,6 +274,7 @@ private fun PageBody(
                             modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
                         )
                         is PageElement.Paragraph -> Text(
+                            style = directionStyle(el.text),
                             // Active search highlight takes precedence; otherwise raise powers.
                             text = if (highlight == null) mathStyled(el.text, settings.fontSizeSp)
                             else highlighted(el.text, highlight),
@@ -269,8 +283,10 @@ private fun PageBody(
                             lineHeight = settings.fontSizeSp.sp * settings.lineHeightMult,
                             fontFamily = if (settings.serif) FontFamily.Serif else FontFamily.SansSerif,
                             textAlign = if (settings.justify) TextAlign.Justify else TextAlign.Start,
+                            modifier = Modifier.fillMaxWidth(),   // so RTL Start alignment is the right edge
                         )
                         is PageElement.Formula -> Text(
+                            style = directionStyle(el.text),
                             text = mathStyled(el.text, settings.fontSizeSp, primeAsSuper = true),
                             color = palette.text,
                             fontSize = settings.fontSizeSp.sp,
@@ -306,19 +322,48 @@ private fun mathStyled(text: String, baseSp: Int, primeAsSuper: Boolean = false)
 
 private fun highlighted(text: String, query: String?): AnnotatedString {
     if (query.isNullOrBlank()) return AnnotatedString(text)
-    val low = text.lowercase(); val q = query.lowercase()
-    if (!low.contains(q)) return AnnotatedString(text)
+    val ranges = SearchFold.matches(text, query)
+    if (ranges.isEmpty()) return AnnotatedString(text)
     return buildAnnotatedString {
         var i = 0
-        while (true) {
-            val f = low.indexOf(q, i)
-            if (f < 0) { append(text.substring(i)); break }
-            append(text.substring(i, f))
+        for (r in ranges) {
+            append(text.substring(i, r.first))
             withStyle(SpanStyle(background = Color(0xFFFFE082), color = Color(0xFF1A1A1A))) {
-                append(text.substring(f, f + q.length))
+                append(text.substring(r.first, r.last + 1))
             }
-            i = f + q.length
+            i = r.last + 1
         }
+        append(text.substring(i))
+    }
+}
+
+/** Right-to-left paragraphs (Arabic) get an explicit RTL direction, so TextAlign.Start and Justify follow it. */
+private fun directionStyle(text: String): TextStyle =
+    if (ScriptText.isRtlText(text)) TextStyle(textDirection = TextDirection.Rtl) else TextStyle.Default
+
+/** Non-blocking banner: a model download in progress, or a missing model with Retry. */
+@Composable
+private fun ModelBanner(status: ModelStatus, palette: ReaderPalette, onRetry: () -> Unit) {
+    when (status) {
+        is ModelStatus.Downloading -> if (!status.best) Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).testTag("modelBanner"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Downloading ${status.label} model…", color = palette.faint, style = MaterialTheme.typography.bodySmall)
+        }
+        is ModelStatus.Missing -> if (!status.best) Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp).testTag("modelBanner"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val names = status.codes.joinToString(", ") { Languages.displayName(it) }
+            val message = when {
+                status.codes.isNotEmpty() -> "Language model for $names needs a download"
+                else -> "Language detection models need a download"
+            }
+            Text(message, color = palette.faint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            TextButton(onClick = onRetry, modifier = Modifier.testTag("modelRetry")) { Text("Retry") }
+        }
+        ModelStatus.Idle -> Unit
     }
 }
 
@@ -441,11 +486,12 @@ private fun SearchResults(
 private fun SettingsSheet(
     settings: ReaderSettings,
     bestDownload: DownloadState,
+    languages: List<String>,
     onChange: (ReaderSettings) -> Unit,
     onRetryBest: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     // Slider movement is the hot path: it only updates local display state. DataStore
     // is written once when the gesture finishes.
     var fontSize by remember(settings.fontSizeSp) { mutableStateOf(settings.fontSizeSp.toFloat()) }
@@ -458,6 +504,13 @@ private fun SettingsSheet(
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            Text(
+                if (languages.isEmpty()) "Detected language: not detected yet"
+                else "Detected language: ${Languages.describe(languages)}",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.testTag("detectedLanguage"),
+            )
+
             Text("Text size: ${fontSize.toInt()}sp", style = MaterialTheme.typography.titleSmall)
             Slider(
                 value = fontSize,

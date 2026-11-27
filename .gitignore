@@ -28,3 +28,4 @@ credentials.json
 ios/PDFer.xcodeproj/
 ios/DerivedData/
 *.xcuserstate
+ios/PDFer *.xcodeproj/

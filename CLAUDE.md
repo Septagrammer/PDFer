@@ -1,9 +1,11 @@
 # PDFer
 
-Android app for comfortably reading PDFs - including badly scanned ones. OCRs each
-page (Tesseract, on-device), detects columns, and reflows the recognized text into a
-clean, adjustable reading view (font/size/spacing/theme). A "view original" button
-shows the raw scanned page. Personal project.
+Android + iOS app for comfortably reading PDFs - including badly scanned ones. OCRs each
+page on-device (Tesseract on Android, Apple Vision on iOS, see `## iOS app`), detects
+columns, and reflows the recognized text into a clean, adjustable reading view
+(font/size/spacing/theme). A "view original" button shows the raw scanned page.
+Personal project. Both platforms must keep feature parity; OCR language set and
+post-OCR text rules are specified once in `## OCR languages` below.
 
 ## Stack
 - Kotlin + Jetpack Compose, single `:app` module, MVVM, no DI framework.
@@ -13,24 +15,33 @@ shows the raw scanned page. Personal project.
   is required).
 - PDF rendering: Android `PdfRenderer` (needs a seekable fd → docs are copied into
   app storage on import).
-- Languages: `eng + rus + ukr + ces`.
-  - FAST (default): tessdata_fast bundled in `app/src/main/assets/tessdata/`.
-  - BEST: tessdata_best (~52MB) downloaded on demand into `filesDir/best/tessdata/`
-    when the user picks "Best" accuracy. Needs INTERNET permission.
-  - Re-download from github tessdata_fast / tessdata_best if needed.
+- Languages: 22, auto-detected (see `## OCR languages`).
+  - FAST (default): tessdata_fast for eng/rus/ukr/ces bundled in
+    `app/src/main/assets/tessdata/`; other languages and `script/*` detection models are
+    downloaded on demand into `filesDir/tessdata/`.
+  - BEST: tessdata_best downloaded per language on demand into `filesDir/best/tessdata/`.
+    Needs INTERNET permission. All downloads: one serialized path, temp file + fsync +
+    atomic rename, fail-closed, Retry UI; offline = non-blocking banner, degraded read is
+    never cached.
+  - Language ID for Latin scripts: Google ML Kit Language ID (on-device, ~+7.5 MB APK),
+    pure-Kotlin fallback classifier.
 
 ## Toolchain gotcha
-AGP 8.7 does NOT work with the machine default JDK (25/26). **Build with JDK 21:**
+AGP 8.7 does NOT work with the machine default JDK (25/26). **Build with JDK 21**
+(Homebrew `openjdk@21`; the old temurin-21 path is gone since the 2026-11 macOS update):
 ```
-export JAVA_HOME=/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home
+export JAVA_HOME=/opt/homebrew/opt/openjdk@21
 ./gradlew :app:assembleDebug
 ```
 Android SDK lives at `/opt/homebrew/share/android-commandlinetools` (Homebrew); path
-is in `local.properties`.
+is in `local.properties`. Emulator AVD: `pdfer35` (android-35 google_apis arm64).
+macOS rejects Java clonefile of resources/assets from this iCloud checkout: build from a
+byte-for-byte copy, e.g. `rsync -a --exclude build --exclude .gradle --exclude ios --exclude .git ./ $TMPDIR/pdfer-android/`,
+then run Gradle there and delete the copy.
 
 ## Run on emulator
 ```
-/opt/homebrew/share/android-commandlinetools/emulator/emulator -avd lectus -no-snapshot &
+/opt/homebrew/share/android-commandlinetools/emulator/emulator -avd pdfer35 -no-snapshot &
 adb wait-for-device
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n com.pavlo.pdfer/.MainActivity
@@ -120,6 +131,49 @@ reliably caught.
   settings sheet (scrollable), zoomable original overlay. Render calls are serialized
   through a Mutex in the VM (PdfRenderer allows only one open page at a time).
 
+## OCR languages (both platforms, 2026-11-27)
+
+Set: the Lectus TTS language list minus what Apple Vision cannot read (bg hr et el hu lv lt
+sk sl, deferred) = 22: `ar cs da de en es fi fr hi id it ja ko nl pl pt ro ru sv tr uk vi`.
+Shared ground truth + codes: `testdata/ocr-languages.json` (bundled into iOS tests via
+project.yml, into Android androidTest assets via a sourceSets entry; never duplicate it).
+No language picker: detection is automatic, read-only "Detected language: X" in settings.
+- Detection: once per document on page 1, stored as `DocumentRef.languages` (optional,
+  old `library.json` loads). Later pages use those languages (+ en secondary); a page is
+  re-detected when its script/language disagrees or confidence is low.
+  - iOS: Vision `automaticallyDetectsLanguage` pass, then per-paragraph
+    `NLLanguageRecognizer` constrained to the 22 (`Data/OCRLanguages.swift`). Vision
+    languages are filtered at runtime (fi/hi exist only on newer iOS).
+  - Android: tesseract4android has no OSD, so detection is by recognition with
+    `script/*` models (Latin, Cyrillic, Arabic, Devanagari, Japanese, Hangul) + ML Kit
+    Language ID for Latin (`data/LanguageDetector.kt`, `LanguageId.kt`, `Languages.kt`).
+    English-only docs keep the eng+rus+ukr+ces engine (eng-only measured worse).
+- Cache variant includes the language set, so old 4-language caches miss.
+  iOS: `<q>_<e>_l<count>-<fnv1a8>`; Android: `<q>_<e>_<sorted codes>`.
+- Shared post-OCR rules (keep identical; change both platforms together):
+  - Czech (`CzechText`), only when `cs` detected and the text has a Czech letter
+    (ěščřžůťďň): d/t/l + apostrophe-like (' ’ ` ´ ʼ) + letters → ď/ť/ľ (English suffixes
+    s t d m ll re ve excluded); Ñ→Ň ñ→ň Ş→Š ş→š Ț→Ť ț→ť İ→Í. No dictionary guessing.
+  - Fullwidth ASCII (U+FF01–FF5E) folds to ASCII in lines without CJK/Hangul.
+  - Formula-like lines need ≥1.6× body line height to become headings (prose: 1.3×).
+  - `isFormulaLike` is false with ≥2 Han/kana/Hangul/Arabic/Devanagari letters.
+  - Reflow: CJK joins without spaces (Hangul keeps word spaces); hyphen repair only
+    between Latin/Cyrillic letters. RTL (Arabic) paragraphs render RTL incl. justify;
+    multi-column RTL pages read columns right-to-left.
+  - Search folds case/diacritics/width (+ Arabic marks/alef on Android), CJK substring
+    match, snippets/highlights snap to grapheme clusters.
+  - ColumnSplitter: a header row spans the gutter only with ≥3 dark pixels there
+    (Android: max(3, gutterWidth/25)).
+  - Android only (Tesseract-specific): Cyrillic↔Latin look-alike repair
+    (`ScriptText.repairLookalikes`), rule-line/box debris removal (`OcrDebris`),
+    tiny low-confidence fragment drop + weak-line re-read for non-Latin scripts,
+    decimal points survive despeckle.
+- Measured (synthetic pages from the shared sentences, clean + scan-degraded):
+  all 22 detected correctly on both platforms. CER ≤ 0.03 for most languages; weakest:
+  iOS fi scan 0.065, cs scan 0.051; Android hi clean 0.029 (FAST), ar clean 0.028,
+  ja clean 0.024. Czech diacritic recall on iOS is limited by Vision (ť/Ť/Ď ~0.2–0.5:
+  carons dropped, not repairable without guessing).
+
 ## Verified on emulator (2026-06-28)
 Enhance gives a large accuracy jump on a deliberately tilted+noisy two-column test
 scan. Best is cleaner still. Column reading order, RU/UA/EN OCR, search+highlight,
@@ -127,7 +181,11 @@ prefetch, variant cache, live theme all working.
 
 ## Tests
 JDK 21 for all gradle commands (see toolchain gotcha above).
-- Unit (JVM, fast): `./gradlew :app:testDebugUnitTest` — 51 tests. Pure logic:
+Independent full run 2026-11-27 on AVD `pdfer35`: 109 JVM + 87 instrumented, all green
+(incl. `QualityBenchmarkTest`, `CzechDiacriticsBenchmarkTest`, `LanguageBenchmarkTest` for
+all 22 languages, `MultiLangPagesTest`, `ModelProvisioningTest`, `HindiScriptTest`,
+`ReaderLanguageUiTest`; benchmarks log `BENCH`/`LANG` lines to logcat).
+- Unit (JVM, fast): `./gradlew :app:testDebugUnitTest` — originally 51 tests. Pure logic:
   `Reflow.paragraphs`/`collapse`, `ReaderSettings.ocrVariant`, `buildSnippet`
   (`data/SearchText.kt`), `StoredPage` serialization, `MathText.isFormulaLike` +
   `toSegments` (super/subscript splitting).
@@ -202,16 +260,20 @@ no devices or configured AVDs. Device verification and installation remain pendi
 SwiftUI, iOS 17+, no third-party deps. Project is generated: `cd ios && xcodegen generate`
 (`PDFer.xcodeproj` is gitignored; `ios/PDFer/Info.plist` is committed). Bundle id
 `com.pavlo.pdfer`. Swift 5 language mode, minimal strict concurrency.
-Build + test (any simulator, e.g. iPhone 17 on iOS 26.5; DerivedData in system temp
-because the checkout is on iCloud):
+Build + test (any simulator, e.g. iPhone 17 on iOS 27.2 with Xcode 27.2; DerivedData in
+system temp because the checkout is on iCloud; iCloud may create `PDFer 2.xcodeproj`
+duplicates of the generated project, they are gitignored and safe to delete):
 ```
 cd ios && xcodegen generate
 xcodebuild -project PDFer.xcodeproj -scheme PDFer -destination 'platform=iOS Simulator,name=iPhone 17' \
   -derivedDataPath "$TMPDIR/pdfer-dd" build test
 ```
-`PDFerTests` has 78 XCTest cases (ports of the JVM tests plus library actor, imaging, heading rule,
-multilingual EN/CS/UK/RU pipeline, Vision OCR smoke, OCR text sanitizer, reader progress callback).
-`PDFerUITests` has 10 XCUITest scenarios that drive the real app (empty library, import + page
+`PDFerTests` has 123 XCTest cases (ports of the JVM tests plus library actor, imaging, heading rule,
+multilingual pipeline, Vision OCR smoke, OCR text sanitizer, reader progress callback, Czech
+diacritics benchmark, `QualityBenchmarkTests` on scan-degraded synthetic pages via `ScanSim`,
+`LanguageOCRTests` for all 22 languages, `LanguageRulesTests`).
+`PDFerUITests` has 14 XCUITest scenarios (incl. `LanguageUITests`: Arabic RTL, Japanese,
+Hindi + "Detected language") that drive the real app (empty library, import + page
 nav + slider, search with progress/highlight/clear-on-paging, settings + persistence across
 relaunch, original-page overlay, last-page persistence, delete cancel/confirm, invalid file alert,
 Inbox "Open in" cleanup, landscape + accessibility Dynamic Type). They are seeded by DEBUG-only
@@ -220,7 +282,7 @@ launch hooks in `PDFer/UITestHooks.swift` (`-uiTestReset`, `-uiTestImport <path>
 the fixture PDF is generated by the test into `/tmp/pdfer-uitest`. Set
 `TEST_RUNNER_PDFER_SHOTS_DIR=<dir>` to also write screenshots there. The page indicator's
 accessibility value carries a settings summary so tests can check settings.
-Verified on the iOS 26.5 simulator: all of the above. Still unverified: real device, real
+Verified on the iOS 27.2 simulator (2026-11-27, independent full run: 123 + 14 green). Still unverified: real device, real
 file-provider/security-scoped picker, share-sheet "Open in" delivery (only the Inbox path is
 simulated), VoiceOver, memory/performance on large scans, scanned (non-digital) PDFs.
 
@@ -243,14 +305,17 @@ Architecture map (`ios/PDFer/`):
 - `Data/SettingsStore` - UserDefaults; sliders commit on release.
 - `UI/` - `LibraryView`/`LibraryModel` (fileImporter, onOpenURL, delete confirmation),
   `ReaderView` (bars, settings sheet, zoomable original, search) and `ReaderModel` (request
-  identity guards, prefetch, search, progress-error alert), `ReaderText` (UILabel-based rich
-  text: justify, super/subscripts, highlight).
+  identity guards, prefetch, search, progress-error alert), `ReaderText` (UITextView/TextKit
+  rich text: justify widens word gaps only + hyphenation, RTL, super/subscripts, highlight).
+  UILabel was dropped because its justification spread letters apart.
+- OCR input: Vision gets the deskewed GRAYSCALE page; the binarized copy is used only for
+  column analysis (measured: binarized vs gray gave no consistent Vision win).
 
 Limitations vs Android:
-- No Tesseract and no model download. Vision `.fast` lacks ru/uk/cs, so FAST and BEST both use
-  `.accurate`; BEST = language correction on, FAST = off.
+- No Tesseract and no model download. Vision `.fast` lacks most non-Western languages, so
+  FAST and BEST both use `.accurate`; BEST = language correction on, FAST = off.
 - Vision gives line boxes only: paragraph grouping and heading detection are heuristics and
-  differ from Tesseract's block analysis. Formulas are weaker (e.g. `mc^2` read as `mo^2`).
+  differ from Tesseract's block analysis. Vision has no Greek model (α β π Σ read as Latin).
 - Documents are copied, not opened in place (`LSSupportsOpeningDocumentsInPlace=NO`).
-- Not device-tested; verified on the iOS 26.5 simulator only (see above for what is unverified).
+- Not device-tested; verified on the simulator only (see above for what is unverified).
 - Settings sheet is full-height only (`presentationDetents([.large])`).

@@ -16,6 +16,7 @@ enum ColumnSplitter {
     private static let minGutterFrac: Float = 0.022
     private static let minColFrac: Float = 0.06
     private static let maxColumns = 8
+    private static let minSpanInk = 3
 
     /// Text columns are dense (ink on most rows) and their lines need not line up; table columns
     /// are sparse (short cells separated by blank row gaps) and their ink rows coincide.
@@ -121,7 +122,12 @@ enum ColumnSplitter {
             var lastSpan = -1, gap = 0, y = 0
             while y < limit {
                 let row = y * w
-                let spanning = gutterXs.contains { pxLuma(px[row + $0]) < 128 }
+                // A title crossing the gutter leaves several dark pixels per row there; a single
+                // noise speck must not count (on degraded scans specks stretched the header band
+                // down into the first body lines of every column, which were then merged across columns).
+                var darkInGutter = 0
+                for gx in gutterXs where pxLuma(px[row + gx]) < 128 { darkInGutter += 1; if darkInGutter >= minSpanInk { break } }
+                let spanning = darkInGutter >= minSpanInk
                 if spanning { lastSpan = y; gap = 0 }
                 else if lastSpan >= 0 {
                     gap += 1

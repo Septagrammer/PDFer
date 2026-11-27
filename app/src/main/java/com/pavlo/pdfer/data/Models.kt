@@ -12,9 +12,11 @@ data class DocumentRef(
     val addedAt: Long,
     val lastPage: Int = 0,
     val lastOpenedAt: Long = 0L,
+    /** Detected ISO 639-1 language codes, most likely first. Empty = not detected yet (old index files). */
+    val languages: List<String> = emptyList(),
 )
 
-/** OCR languages bundled with the app (tessdata_fast). */
+/** The tessdata_fast models bundled in the APK; the pre-detection default set. */
 object Langs {
     const val ALL = "eng+rus+ukr+ces"
 }

@@ -9,6 +9,9 @@ struct DocumentRef: Codable, Equatable, Identifiable {
     var addedAt: Double       // epoch milliseconds
     var lastPage: Int = 0
     var lastOpenedAt: Double = 0
+    /// Detected document languages (ISO 639-1, most likely first); nil until detected.
+    /// Optional so a `library.json` written before language detection still decodes.
+    var languages: [String]? = nil
 }
 
 /// Integer pixel rectangle (top-left origin, right/bottom exclusive).
@@ -111,6 +114,12 @@ struct ReaderSettings: Equatable, Codable {
     var enhance: Bool = true
     var justify: Bool = false
 
-    /// Cache/OCR variant key. Only quality and enhance matter.
-    var ocrVariant: String { "\(quality.rawValue)_\(enhance ? "e1" : "e0")" }
+    /// Cache/OCR variant key: quality, enhance, and a tag of the OCR language set
+    /// (`OCRLanguages.cacheTag`), so a cache written for another language set is a miss.
+    /// Format `<fast|best>_<e0|e1>_<tag>`, e.g. `fast_e1_l22-1a2b3c4d`.
+    var ocrVariant: String { ocrVariant(languages: OCRLanguages.supportedCodes) }
+
+    func ocrVariant(languages: [String]) -> String {
+        "\(quality.rawValue)_\(enhance ? "e1" : "e0")_\(OCRLanguages.cacheTag(for: languages))"
+    }
 }

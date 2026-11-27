@@ -33,6 +33,8 @@ final class ReaderModel: ObservableObject {
     @Published private(set) var content: PageContent = .loading
     @Published private(set) var original: UIImage?
     @Published private(set) var originalFailed = false
+    /// Detected document languages (most likely first); empty until detected.
+    @Published private(set) var languages: [String]
     @Published private(set) var searchState: SearchState = .idle
     @Published private(set) var highlight: String?
     @Published var progressError: String?
@@ -59,6 +61,7 @@ final class ReaderModel: ObservableObject {
          onProgressSaved: (@MainActor () async -> Void)? = nil) {
         self.onProgressSaved = onProgressSaved
         self.doc = doc
+        self.languages = doc.languages ?? []
         self.repo = repo
         self.ocr = ocr
         self.settings = settingsStore.settings
@@ -127,11 +130,14 @@ final class ReaderModel: ObservableObject {
         requestID += 1
         let rid = requestID
         let s = settings
+        let repo = self.repo
         ocrJob = Task { [weak self] in
             do {
                 let elements = try await pipe.layout(index: index, settings: s)
+                let detected = await repo.byId(pipe.docId)?.languages ?? []
                 // A faster page flip may have superseded us while OCR was running.
                 guard let self, !Task.isCancelled, rid == self.requestID, index == self.page else { return }
+                if self.languages != detected { self.languages = detected }
                 self.content = elements.isEmpty ? .empty("No text recognized on this page.") : .ready(elements)
                 self.prefetchNeighbors(of: index, settings: s)
             } catch is CancellationError {

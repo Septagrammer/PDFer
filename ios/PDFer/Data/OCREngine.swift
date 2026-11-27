@@ -6,6 +6,16 @@ import Vision
 struct OCRLine: Equatable {
     var box: PxRect
     var text: String
+    /// Vision's confidence for the line, 0...1 (1 when unknown).
+    var confidence: Float = 1
+}
+
+/// How Vision picks the recognition language for one call.
+enum OCRLanguageMode: Equatable {
+    /// Vision detects the language itself (`automaticallyDetectsLanguage`).
+    case auto
+    /// Vision recognizes with these Vision language codes, most likely first.
+    case hints([String])
 }
 
 enum OCRError: LocalizedError {
@@ -21,17 +31,8 @@ enum OCRError: LocalizedError {
 /// Vision's own `.fast` level only supports Latin-script languages (no ru/uk/cs), so it is
 /// not used: it would make Cyrillic and Czech unreadable.
 actor OCREngine {
-    static let preferredLanguages = ["en-US", "ru-RU", "uk-UA", "cs-CZ"]
-
-    /// Preferred languages filtered by what this OS supports for accurate recognition.
-    static func supportedLanguages() -> [String] {
-        let req = VNRecognizeTextRequest()
-        req.recognitionLevel = .accurate
-        req.revision = VNRecognizeTextRequestRevision3
-        let supported = Set((try? req.supportedRecognitionLanguages()) ?? [])
-        let langs = preferredLanguages.filter { supported.contains($0) }
-        return langs.isEmpty ? ["en-US"] : langs
-    }
+    /// Vision codes of the supported subset of the 22 OCR languages (runtime-filtered).
+    static func supportedLanguages() -> [String] { OCRLanguages.supportedVision }
 
     /// Czech caron repair. Vision reads the carons of ď ť ľ (which look like an apostrophe) as
     /// "d'" "t'" "l'". EXACT RULE (the Android port must be identical):
@@ -42,6 +43,9 @@ actor OCREngine {
     ///     apostrophe-like character from `' ’ ` ´ ʼ`, then a vowel from `aáeéěiíoóuúůyýAÁEÉĚIÍOÓUÚŮYÝ`.
     ///  3. The three characters become one: d to ď, t to ť, l to ľ (D Ď, T Ť, L Ľ) and the
     ///     apostrophe is dropped; the vowel is kept.
+    ///  4. (added 2026-11, iOS Vision) Foreign look-alikes of Czech carons are mapped in every line of
+    ///     an evidence batch, because Czech has no such letters: Ñ to Ň, ñ to ň, Ş to Š, ş to š,
+    ///     Ț to Ť, ț to ť, İ to Í. (Nothing else: ü, ö, ł, a dropped caron etc. are ambiguous.)
     /// English contractions never match: "don't", "that'll", "it'll", "I'd", "let's" have the
     /// apostrophe after n/I/s or before a consonant; only "d'a" style forms such as "d'Artagnan"
     /// would be altered, and only on a page that also contains Czech letters.
@@ -51,7 +55,9 @@ actor OCREngine {
         let map: [Character: Character] = ["d": "ď", "t": "ť", "l": "ľ", "D": "Ď", "T": "Ť", "L": "Ľ"]
         let apos: Set<Character> = ["'", "\u{2019}", "`", "\u{00B4}", "\u{02BC}"]
         let vowels = Set("aáeéěiíoóuúůyýAÁEÉĚIÍOÓUÚŮYÝ")
-        return lines.map { line in
+        let lookalike: [Character: Character] = ["Ñ": "Ň", "ñ": "ň", "Ş": "Š", "ş": "š", "Ț": "Ť", "ț": "ť", "İ": "Í"]
+        return lines.map { raw in
+            let line = String(raw.map { lookalike[$0] ?? $0 })
             let c = Array(line)
             guard c.count >= 3 else { return line }
             var out: [Character] = []
@@ -63,6 +69,22 @@ actor OCREngine {
             }
             return String(out)
         }
+    }
+
+    /// Vision's automatic language mode sometimes emits fullwidth forms for plain Latin lines
+    /// (fullwidth parentheses in a formula). A line with no CJK/Hangul character at all is mapped
+    /// back to ASCII (U+FF01...FF5E to U+0021...007E, U+3000 to a space); lines with CJK are left alone.
+    static func foldFullwidthInLatinLine(_ s: String) -> String {
+        guard s.unicodeScalars.contains(where: { (0xFF01...0xFF5E).contains($0.value) || $0.value == 0x3000 }) else { return s }
+        let cjk = s.unicodeScalars.contains { u in
+            let g = ScriptGroup.of(u)
+            return g == .cjk || g == .hangul || (0x3001...0x303F).contains(u.value)
+        }
+        if cjk { return s }
+        return String(String.UnicodeScalarView(s.unicodeScalars.map { u in
+            if (0xFF01...0xFF5E).contains(u.value) { return Unicode.Scalar(u.value - 0xFEE0)! }
+            return u.value == 0x3000 ? " " : u
+        }))
     }
 
     /// Removes garbage Vision can emit on noisy scans: Unicode noncharacters (U+FFFE/FFFF in
@@ -89,15 +111,24 @@ actor OCREngine {
             .trimmingCharacters(in: .whitespaces)
     }
 
-    private lazy var languages: [String] = OCREngine.supportedLanguages()
-
-    func recognizeLines(_ image: PixelImage, quality: OcrQuality, languages override: [String]? = nil) throws -> [OCRLine] {
+    /// Recognizes one image and returns sanitized lines. No language-specific repair is applied
+    /// here: the Czech normalizer runs in the pipeline, only when Czech was detected.
+    func recognizeLines(_ image: PixelImage, quality: OcrQuality, mode: OCRLanguageMode = .auto) throws -> [OCRLine] {
         try Task.checkCancellation()
         guard let cg = image.makeCGImage() else { throw OCRError.badImage }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.revision = VNRecognizeTextRequestRevision3
-        request.recognitionLanguages = override ?? languages
+        switch mode {
+        case .auto:
+            request.automaticallyDetectsLanguage = true
+            request.recognitionLanguages = OCRLanguages.supportedVision
+        case .hints(let langs):
+            request.automaticallyDetectsLanguage = false
+            let supported = Set(OCRLanguages.supportedVision)
+            let use = langs.filter { supported.contains($0) }
+            request.recognitionLanguages = use.isEmpty ? ["en-US"] : use
+        }
         request.usesLanguageCorrection = quality == .best
         let handler = VNImageRequestHandler(cgImage: cg, options: [:])
         try handler.perform([request])
@@ -105,29 +136,27 @@ actor OCREngine {
 
         let w = Double(image.width), h = Double(image.height)
         var lines: [OCRLine] = []
-        var cleaned: [(VNRecognizedTextObservation, String)] = []
+        var cleaned: [(VNRecognizedTextObservation, String, Float)] = []
         for obs in request.results ?? [] {
-            guard let raw = obs.topCandidates(1).first?.string else { continue }
-            let t = OCREngine.sanitize(raw)
-            if !t.isEmpty { cleaned.append((obs, t)) }
+            guard let cand = obs.topCandidates(1).first else { continue }
+            let t = OCREngine.foldFullwidthInLatinLine(OCREngine.sanitize(cand.string))
+            if !t.isEmpty { cleaned.append((obs, t, cand.confidence)) }
         }
-        let fixed = OCREngine.normalizeCzech(cleaned.map { $0.1 })
-        for (k, (obs, _)) in cleaned.enumerated() {
-            let text = fixed[k]
+        for (obs, text, conf) in cleaned {
             let bb = obs.boundingBox   // normalized, origin bottom-left
             let box = PxRect(
                 left: max(Int((bb.minX * w).rounded(.down)), 0),
                 top: max(Int(((1 - bb.maxY) * h).rounded(.down)), 0),
                 right: min(Int((bb.maxX * w).rounded(.up)), image.width),
                 bottom: min(Int(((1 - bb.minY) * h).rounded(.up)), image.height))
-            if box.width > 0 && box.height > 0 { lines.append(OCRLine(box: box, text: text)) }
+            if box.width > 0 && box.height > 0 { lines.append(OCRLine(box: box, text: text, confidence: conf)) }
         }
         return lines
     }
 
     /// Recognize and group into paragraphs in reading order for one image (band).
-    func recognizeParas(_ image: PixelImage, quality: OcrQuality) throws -> [TextPara] {
-        ParagraphBuilder.group(try recognizeLines(image, quality: quality))
+    func recognizeParas(_ image: PixelImage, quality: OcrQuality, mode: OCRLanguageMode = .auto) throws -> [TextPara] {
+        ParagraphBuilder.group(try recognizeLines(image, quality: quality, mode: mode))
     }
 }
 
@@ -138,7 +167,7 @@ enum ParagraphBuilder {
         return v.sorted()[v.count / 2]
     }
 
-    static func group(_ input: [OCRLine]) -> [TextPara] {
+    static func group(_ input: [OCRLine], rtl: Bool = false) -> [TextPara] {
         let lines = input.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         if lines.isEmpty { return [] }
 
@@ -156,7 +185,7 @@ enum ParagraphBuilder {
             rows.append([l])
         }
         let merged: [OCRLine] = rows.map { r in
-            let parts = r.sorted { $0.box.left < $1.box.left }
+            let parts = r.sorted { rtl ? $0.box.right > $1.box.right : $0.box.left < $1.box.left }
             return OCRLine(box: parts.dropFirst().reduce(parts[0].box) { $0.union($1.box) },
                            text: parts.map { $0.text }.joined(separator: " "))
         }
@@ -167,7 +196,9 @@ enum ParagraphBuilder {
         for row in merged {
             guard let prev = paras.last?.last else { paras.append([row]); continue }
             let gap = row.box.top - prev.box.bottom
-            let indent = row.box.left - prev.box.left
+            // RTL text is flush right: an indent is measured from the right edge (a short last line
+            // of a right-aligned paragraph has a far-right left edge but no indent).
+            let indent = rtl ? prev.box.right - row.box.right : row.box.left - prev.box.left
             let ratio = Double(row.box.height) / Double(max(prev.box.height, 1))
             let newPara = Double(gap) > Double(medH) * 0.75
                 || Double(indent) > Double(medH) * 1.2

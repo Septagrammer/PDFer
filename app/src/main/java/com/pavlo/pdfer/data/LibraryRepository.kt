@@ -145,6 +145,16 @@ class LibraryRepository(private val app: Context) {
         }
     }
 
+    /** Persist the detected languages of a document (empty list resets it to "not detected"). */
+    suspend fun setLanguages(id: String, languages: List<String>) = withContext(Dispatchers.IO) {
+        mutationMutex.withLock {
+            val existing = _docs.value.firstOrNull { it.id == id } ?: return@withLock
+            val clean = Languages.normalize(languages)
+            if (existing.languages == clean) return@withLock
+            persistLocked(_docs.value.map { if (it.id == id) it.copy(languages = clean) else it })
+        }
+    }
+
     suspend fun delete(doc: DocumentRef) = withContext(Dispatchers.IO) {
         mutationMutex.withLock {
             val existing = _docs.value.firstOrNull { it.id == doc.id } ?: return@withLock

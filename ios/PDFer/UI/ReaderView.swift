@@ -54,7 +54,7 @@ private struct ReaderContent: View {
             Button("OK", role: .cancel) {}
         } message: { Text(model.progressError ?? "") }
         .sheet(isPresented: $showSettings) {
-            SettingsSheet(settings: settings) { settingsStore.update($0) }
+            SettingsSheet(settings: settings, languages: model.languages) { settingsStore.update($0) }
                 .presentationDetents([.large])
         }
         .fullScreenCover(isPresented: $showOriginal) {
@@ -178,7 +178,7 @@ private struct ReaderContent: View {
 
     /// "paragraph.highlighted" when an active search highlight matches this text.
     private func id(_ t: String) -> String {
-        if let q = model.highlight, !q.isEmpty, t.range(of: q, options: .caseInsensitive) != nil {
+        if let q = model.highlight, !q.isEmpty, t.range(of: q, options: searchOptions) != nil {
             return "paragraph.highlighted"
         }
         return "paragraph"
@@ -247,6 +247,7 @@ private struct FigureImage: View {
 
 private struct SettingsSheet: View {
     let settings: ReaderSettings
+    let languages: [String]
     let onChange: (ReaderSettings) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -254,8 +255,9 @@ private struct SettingsSheet: View {
     @State private var fontSize: Double
     @State private var lineHeight: Double
 
-    init(settings: ReaderSettings, onChange: @escaping (ReaderSettings) -> Void) {
+    init(settings: ReaderSettings, languages: [String], onChange: @escaping (ReaderSettings) -> Void) {
         self.settings = settings
+        self.languages = languages
         self.onChange = onChange
         _fontSize = State(initialValue: Double(settings.fontSize))
         _lineHeight = State(initialValue: settings.lineHeightMult)
@@ -312,6 +314,18 @@ private struct SettingsSheet: View {
                         }
                     }
                 } header: { Text("Recognition") }
+                Section {
+                    Text(languages.first.map { "Detected language: \(OCRLanguages.displayName($0))" }
+                         ?? "Detected language: not detected yet")
+                        .accessibilityIdentifier("detectedLanguage")
+                    if languages.count > 1 {
+                        Text("Also detected: \(languages.dropFirst().map(OCRLanguages.displayName).joined(separator: ", "))")
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("secondaryLanguage")
+                    }
+                } header: { Text("Language") } footer: {
+                    Text("The language is detected automatically from the recognized text.")
+                }
             }
             .navigationTitle("Text settings")
             .navigationBarTitleDisplayMode(.inline)

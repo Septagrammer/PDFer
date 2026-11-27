@@ -1,0 +1,27 @@
+{
+  "_comment": "Shared OCR ground truth for PDFer iOS + Android language tests. Same list as Lectus minus languages Apple Vision cannot read (bg hr et el hu lv lt sk sl). Keys are ISO 639-1. Each entry: script, rtl, tesseract code, vision code, two sentences.",
+  "languages": {
+    "ar": {"script": "Arabic", "rtl": true, "tesseract": "ara", "vision": "ar-SA", "text": ["القراءة المريحة مهمة جدا للوثائق الطويلة على شاشة الهاتف الصغيرة.", "يتعلم الطلاب في المكتبة كل يوم بهدوء وصبر."]},
+    "cs": {"script": "Latin", "rtl": false, "tesseract": "ces", "vision": "cs-CZ", "text": ["Příliš žluťoučký kůň úpěl ďábelské ódy.", "Čtenář čte pomalu dál, když venku prší."]},
+    "da": {"script": "Latin", "rtl": false, "tesseract": "dan", "vision": "da-DK", "text": ["Høj bølge på søen får både båd og fører til at gynge.", "Læsning af lange dokumenter på en lille skærm er trættende."]},
+    "de": {"script": "Latin", "rtl": false, "tesseract": "deu", "vision": "de-DE", "text": ["Zwölf Boxkämpfer jagen Viktor quer über den großen Sylter Deich.", "Das Lesen langer Dokumente auf einem kleinen Bildschirm ist mühsam."]},
+    "en": {"script": "Latin", "rtl": false, "tesseract": "eng", "vision": "en-US", "text": ["The quick brown fox jumps over the lazy dog.", "Reading long documents on a small screen is tiresome."]},
+    "es": {"script": "Latin", "rtl": false, "tesseract": "spa", "vision": "es-ES", "text": ["El pingüino Wenceslao hizo kilómetros bajo exhaustiva lluvia y frío.", "Leer documentos largos en una pantalla pequeña es agotador."]},
+    "fi": {"script": "Latin", "rtl": false, "tesseract": "fin", "vision": "fi-FI", "text": ["Pitkien asiakirjojen lukeminen pieneltä näytöltä on väsyttävää.", "Hyvä kirja löytyy usein kirjaston hyllyltä."]},
+    "fr": {"script": "Latin", "rtl": false, "tesseract": "fra", "vision": "fr-FR", "text": ["Voix ambiguë d'un cœur qui, au zéphyr, préfère les jattes de kiwis.", "Lire de longs documents sur un petit écran est fatigant."]},
+    "hi": {"script": "Devanagari", "rtl": false, "tesseract": "hin", "vision": "hi-IN", "text": ["छोटी स्क्रीन पर लंबे दस्तावेज़ पढ़ना थकाने वाला होता है।", "पुस्तकालय में छात्र हर दिन शांति से पढ़ते हैं।"]},
+    "id": {"script": "Latin", "rtl": false, "tesseract": "ind", "vision": "id-ID", "text": ["Membaca dokumen panjang di layar kecil sangat melelahkan.", "Para siswa belajar di perpustakaan setiap hari dengan tenang."]},
+    "it": {"script": "Latin", "rtl": false, "tesseract": "ita", "vision": "it-IT", "text": ["Quel vituperabile xenofobo zelante assaggia il whisky ed esclama: alleluja!", "Leggere lunghi documenti su uno schermo piccolo è faticoso."]},
+    "ja": {"script": "Japanese", "rtl": false, "tesseract": "jpn", "vision": "ja-JP", "text": ["小さな画面で長い文書を読むのは疲れます。", "学生たちは毎日図書館で静かに勉強しています。"]},
+    "ko": {"script": "Hangul", "rtl": false, "tesseract": "kor", "vision": "ko-KR", "text": ["작은 화면에서 긴 문서를 읽는 것은 피곤합니다.", "학생들은 매일 도서관에서 조용히 공부합니다."]},
+    "nl": {"script": "Latin", "rtl": false, "tesseract": "nld", "vision": "nl-NL", "text": ["Pa's wijze lynx bezag vroom het fikse aquaduct.", "Lange documenten lezen op een klein scherm is vermoeiend."]},
+    "pl": {"script": "Latin", "rtl": false, "tesseract": "pol", "vision": "pl-PL", "text": ["Pchnąć w tę łódź jeża lub ośm skrzyń fig.", "Czytanie długich dokumentów na małym ekranie jest męczące."]},
+    "pt": {"script": "Latin", "rtl": false, "tesseract": "por", "vision": "pt-BR", "text": ["Luís argüia à Júlia que «brações, fé, chá, óxido, pôr, zângão» eram palavras do português.", "Ler documentos longos numa tela pequena é cansativo."]},
+    "ro": {"script": "Latin", "rtl": false, "tesseract": "ron", "vision": "ro-RO", "text": ["Fumegând hipnotic sașiul azvârle mreje în bălți.", "Citirea documentelor lungi pe un ecran mic este obositoare."]},
+    "ru": {"script": "Cyrillic", "rtl": false, "tesseract": "rus", "vision": "ru-RU", "text": ["Съешь ещё этих мягких французских булок да выпей чаю.", "Читать длинные документы на маленьком экране утомительно."]},
+    "sv": {"script": "Latin", "rtl": false, "tesseract": "swe", "vision": "sv-SE", "text": ["Flygande bäckasiner söka hwila på mjuka tuvor.", "Att läsa långa dokument på en liten skärm är tröttsamt."]},
+    "tr": {"script": "Latin", "rtl": false, "tesseract": "tur", "vision": "tr-TR", "text": ["Pijamalı hasta yağız şoföre çabucak güvendi.", "Küçük bir ekranda uzun belgeler okumak yorucudur."]},
+    "uk": {"script": "Cyrillic", "rtl": false, "tesseract": "ukr", "vision": "uk-UA", "text": ["Чуєш їх, доцю, га? Кумедна ж ти, прощайся без ґольфів!", "Читати довгі документи на маленькому екрані втомливо."]},
+    "vi": {"script": "Latin", "rtl": false, "tesseract": "vie", "vision": "vi-VT", "text": ["Đọc tài liệu dài trên màn hình nhỏ rất mệt mỏi.", "Học sinh học bài trong thư viện mỗi ngày một cách yên lặng."]}
+  }
+}

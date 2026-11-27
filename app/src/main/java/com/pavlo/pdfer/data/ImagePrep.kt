@@ -304,23 +304,34 @@ object ImagePrep {
      * Removes 8-connected black components smaller than [minArea] pixels from a binarized
      * buffer (black = opaque black, anything else white). Salt-and-pepper dust otherwise
      * makes Tesseract's layout analysis discard whole text blocks as noise.
+     *
+     * A small component is kept when it is a full stop sitting on the baseline between two glyph-sized
+     * components (see [isDecimalPoint]): a decimal point is no bigger than dust, and deleting it turned
+     * "4.20" into "420" on scans.
      */
     internal fun despeckle(px: IntArray, w: Int, h: Int, minArea: Int) {
         if (minArea <= 1) return
         val black = Color.BLACK
         val seen = ByteArray(w * h)
         var stack = IntArray(1024)
-        val small = IntArray(minArea)
+        val scratch = IntArray(minArea)
+        val bigBoxes = ArrayList<IntArray>()     // x0, x1, y0, y1 of glyph-sized components
+        val smalls = ArrayList<IntArray>()       // x0, x1, y0, y1, then the pixel indices
         for (start in px.indices) {
             if (px[start] != black || seen[start].toInt() != 0) continue
             var sp = 0
             stack[sp++] = start; seen[start] = 1
             var count = 0
+            var x0 = w; var x1 = -1; var y0 = h; var y1 = -1
             while (sp > 0) {
                 val cur = stack[--sp]
-                if (count < minArea) small[count] = cur
+                if (count < minArea) scratch[count] = cur
                 count++
                 val cx = cur % w; val cy = cur / w
+                if (cx < x0) x0 = cx
+                if (cx > x1) x1 = cx
+                if (cy < y0) y0 = cy
+                if (cy > y1) y1 = cy
                 for (dy in -1..1) {
                     val ny = cy + dy
                     if (ny < 0 || ny >= h) continue
@@ -336,7 +347,41 @@ object ImagePrep {
                     }
                 }
             }
-            if (count < minArea) for (i in 0 until count) px[small[i]] = Color.WHITE
+            if (count < minArea) smalls += intArrayOf(x0, x1, y0, y1) + scratch.copyOf(count)
+            else bigBoxes += intArrayOf(x0, x1, y0, y1)
         }
+        val glyphH = medianGlyphHeight(bigBoxes)
+        for (c in smalls) {
+            if (glyphH > 0 && isDecimalPoint(c[0], c[1], c[2], c[3], glyphH, bigBoxes)) continue
+            for (k in 4 until c.size) px[c[k]] = Color.WHITE
+        }
+    }
+
+    /** Median height of glyph-sized components (8 px up to 400 px), 0 when there are too few to say. */
+    private fun medianGlyphHeight(boxes: List<IntArray>): Int {
+        val hs = boxes.map { it[3] - it[2] + 1 }.filter { it in 8..400 }.sorted()
+        return if (hs.size < 8) 0 else hs[hs.size / 2]
+    }
+
+    /**
+     * A small blob is a full stop (decimal point) when it is compact and no taller than 30% of a glyph, and a
+     * glyph-sized component lies on each side within 0.7 glyph heights with the blob at its foot (its vertical
+     * centre in the lower third of the neighbour). Random dust almost never lands exactly there.
+     */
+    internal fun isDecimalPoint(x0: Int, x1: Int, y0: Int, y1: Int, glyphH: Int, big: List<IntArray>): Boolean {
+        val dw = x1 - x0 + 1; val dh = y1 - y0 + 1
+        if (dw < 2 || dh < 2 || dw > glyphH * 0.3f || dh > glyphH * 0.3f) return false
+        val cy = (y0 + y1) / 2
+        val reach = glyphH * 0.7f
+        var left = false; var right = false
+        for (b in big) {
+            val bh = b[3] - b[2] + 1
+            if (bh < glyphH * 0.5f || bh > glyphH * 1.6f) continue
+            if (cy < b[3] - bh * 0.35f || cy > b[3] + glyphH * 0.1f) continue
+            if (b[1] < x0 && x0 - b[1] <= reach) left = true
+            else if (b[0] > x1 && b[0] - x1 <= reach) right = true
+            if (left && right) return true
+        }
+        return false
     }
 }

@@ -19,8 +19,9 @@ enum ScanSim {
     /// Draws wrapped text; returns the bottom y.
     @discardableResult
     static func para(_ s: String, x: CGFloat, y: CGFloat, w: CGFloat, font: UIFont,
-                     align: NSTextAlignment = .left) -> CGFloat {
+                     align: NSTextAlignment = .left, rtl: Bool = false) -> CGFloat {
         let p = NSMutableParagraphStyle(); p.alignment = align
+        if rtl { p.baseWritingDirection = .rightToLeft; p.alignment = .right }
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.black, .paragraphStyle: p]
         let r = CGRect(x: x, y: y, width: w, height: 1000)
         let h = ceil((s as NSString).boundingRect(with: r.size, options: .usesLineFragmentOrigin, attributes: attrs, context: nil).height)

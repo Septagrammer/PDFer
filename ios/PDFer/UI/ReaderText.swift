@@ -17,6 +17,19 @@ enum ReaderText {
     static let highlightBackground = UIColor(red: 1, green: 0.878, blue: 0.51, alpha: 1)   // #FFE082
     static let highlightText = UIColor(red: 0.102, green: 0.102, blue: 0.102, alpha: 1)
 
+    /// True when the first strong directional character is right-to-left (Arabic, Hebrew, ...).
+    static func isRTL(_ text: String) -> Bool {
+        for u in text.unicodeScalars {
+            switch u.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter:
+                let v = u.value
+                return (0x590...0x8FF).contains(v) || (0xFB1D...0xFDFF).contains(v) || (0xFE70...0xFEFF).contains(v)
+            default: continue
+            }
+        }
+        return false
+    }
+
     static func attributed(_ text: String, kind: Kind, settings: ReaderSettings,
                            palette: ReaderPalette, highlight: String?) -> NSAttributedString {
         let size = CGFloat(settings.fontSize) * (kind == .heading ? 1.5 : 1)
@@ -27,6 +40,8 @@ enum ReaderText {
         let para = NSMutableParagraphStyle()
         para.minimumLineHeight = lineHeight
         para.maximumLineHeight = lineHeight
+        // RTL paragraphs (Arabic) get an RTL base direction; natural alignment then means right-aligned.
+        if kind != .formula && isRTL(text) { para.baseWritingDirection = .rightToLeft }
         para.alignment = (kind == .body && settings.justify) ? .justified : .natural
         para.lineBreakMode = .byWordWrapping
         para.hyphenationFactor = (kind == .body && settings.justify) ? 1.0 : 0
@@ -61,10 +76,12 @@ enum ReaderText {
                             base: [NSAttributedString.Key: Any]) -> NSAttributedString {
         let out = NSMutableAttributedString(string: text, attributes: base)
         var search = text.startIndex..<text.endIndex
-        while let r = text.range(of: query, options: .caseInsensitive, range: search) {
+        while let r = text.range(of: query, options: searchOptions, range: search) {
+            // Snap to whole grapheme clusters so a combining mark is never split from its base.
+            let whole = text.rangeOfComposedCharacterSequences(for: r)
             out.addAttributes([.backgroundColor: highlightBackground, .foregroundColor: highlightText],
-                              range: NSRange(r, in: text))
-            search = r.upperBound..<text.endIndex
+                              range: NSRange(whole, in: text))
+            search = whole.upperBound..<text.endIndex
         }
         return out
     }
