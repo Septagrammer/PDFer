@@ -1,4 +1,5 @@
 import Foundation
+import PDFerCore
 
 /// A PDF that has been imported into the app's storage.
 struct DocumentRef: Codable, Equatable, Identifiable {
@@ -12,40 +13,6 @@ struct DocumentRef: Codable, Equatable, Identifiable {
     /// Detected document languages (ISO 639-1, most likely first); nil until detected.
     /// Optional so a `library.json` written before language detection still decodes.
     var languages: [String]? = nil
-}
-
-/// Integer pixel rectangle (top-left origin, right/bottom exclusive).
-struct PxRect: Equatable {
-    var left: Int, top: Int, right: Int, bottom: Int
-    var width: Int { right - left }
-    var height: Int { bottom - top }
-    var centerX: Int { (left + right) / 2 }
-    var centerY: Int { (top + bottom) / 2 }
-
-    func contains(x: Int, y: Int) -> Bool { x >= left && x < right && y >= top && y < bottom }
-    func intersects(_ o: PxRect) -> Bool {
-        left < o.right && o.left < right && top < o.bottom && o.top < bottom
-    }
-    func union(_ o: PxRect) -> PxRect {
-        PxRect(left: min(left, o.left), top: min(top, o.top), right: max(right, o.right), bottom: max(bottom, o.bottom))
-    }
-    func inset(dx: Int, dy: Int) -> PxRect {
-        PxRect(left: left + dx, top: top + dy, right: right - dx, bottom: bottom - dy)
-    }
-    func offset(dx: Int, dy: Int) -> PxRect {
-        PxRect(left: left + dx, top: top + dy, right: right + dx, bottom: bottom + dy)
-    }
-}
-
-/// A recognized paragraph with its bounding box (OCR image pixel space).
-/// `lineHeightPx` is the median height of its text lines (its glyph size); the
-/// page-wide median decides whether it is a heading.
-struct TextPara: Equatable {
-    var box: PxRect
-    var text: String
-    var lineHeightPx: Int = 0
-    /// Mean Vision confidence of the paragraph's lines, 0...1 (1 when unknown).
-    var confidence: Float = 1
 }
 
 /// One ordered piece of a reflowed page.
@@ -116,9 +83,6 @@ extension StoredPage {
 }
 
 enum ReaderTheme: String, Codable, CaseIterable { case light, sepia, dark }
-
-/// FAST / BEST map to Vision recognition options (no model download on iOS).
-enum OcrQuality: String, Codable, CaseIterable { case fast, best }
 
 struct ReaderSettings: Equatable, Codable {
     var fontSize: Int = 19

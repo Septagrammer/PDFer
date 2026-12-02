@@ -1,6 +1,7 @@
 import UIKit
 import XCTest
 @testable import PDFer
+@testable import PDFerCore
 
 /// OCR with automatic language detection through the production PagePipeline.
 final class LanguageOCRTests: XCTestCase {

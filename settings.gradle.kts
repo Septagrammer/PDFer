@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "PDFer"
 include(":app")
+include(":pdfcore")

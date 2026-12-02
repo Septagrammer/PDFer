@@ -6,11 +6,11 @@ import android.graphics.RectF
 import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.pavlo.pdfer.data.AnalyzedPage
-import com.pavlo.pdfer.data.AnalyzedPara
-import com.pavlo.pdfer.data.OcrQuality
-import com.pavlo.pdfer.data.PagePipeline
-import com.pavlo.pdfer.data.TessManager
+import com.pavlo.pdfer.core.AnalyzedPage
+import com.pavlo.pdfer.core.AnalyzedPara
+import com.pavlo.pdfer.core.OcrQuality
+import com.pavlo.pdfer.core.PagePipeline
+import com.pavlo.pdfer.core.TessManager
 import kotlinx.coroutines.runBlocking
 import org.junit.AfterClass
 import org.junit.Assert.assertTrue
@@ -90,7 +90,7 @@ class QualityBenchmarkTest {
         val res = runBlocking { PagePipeline.analyze(rendered, OcrQuality.FAST, true, tess) }
         Log.i("BENCH", "BENCH $name $variant ocr=" + res.paras.joinToString(" | ") { (if (it.heading) "H:" else if (it.formula) "F:" else "P:") + it.text.take(160) })
         File(dir, "${name}_${variant}_bin.png").outputStream().use {
-            com.pavlo.pdfer.data.ImagePrep.binarize(res.aligned).compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+            com.pavlo.pdfer.core.ImagePrep.binarize(res.aligned).compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
         }
         return res
     }
@@ -321,7 +321,7 @@ class QualityBenchmarkTest {
             for (p in res.paras.filter { it.complex }) { assertTrue("empty alt", p.text.isNotBlank()); assertTrue("no body line height", p.bodyLinePx > 0) }
             for (p in res.paras.filter { it.formula && !it.complex }) {
                 assertTrue("text formula '${p.text}' conf=${p.confidence} should be confident and symbol-free",
-                    p.confidence >= 80f && !com.pavlo.pdfer.data.FormulaComplexity.hasComplexSymbol(p.text))
+                    p.confidence >= 80f && !com.pavlo.pdfer.core.FormulaComplexity.hasComplexSymbol(p.text))
             }
             atLeast("simple-formulas", variant, "text_formulas", res.paras.count { it.formula && !it.complex }.toDouble(), if (variant == "clean") 1.0 else 0.0)
             res.aligned.recycle(); page.recycle()

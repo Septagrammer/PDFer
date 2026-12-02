@@ -1,4 +1,5 @@
 import SwiftUI
+import PDFerCore
 import UIKit
 
 struct ReaderView: View {

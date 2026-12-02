@@ -3,9 +3,9 @@ package com.pavlo.pdfer
 import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.pavlo.pdfer.data.OcrQuality
-import com.pavlo.pdfer.data.PagePipeline
-import com.pavlo.pdfer.data.TessManager
+import com.pavlo.pdfer.core.OcrQuality
+import com.pavlo.pdfer.core.PagePipeline
+import com.pavlo.pdfer.core.TessManager
 import kotlinx.coroutines.runBlocking
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals

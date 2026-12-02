@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import PDFerCore
 
 enum LibraryError: LocalizedError {
     case unavailable, copyIncomplete, duplicateIds

@@ -1,5 +1,6 @@
 import XCTest
 @testable import PDFer
+@testable import PDFerCore
 
 final class CzechNormalizerTests: XCTestCase {
     func n(_ s: String) -> String { OCREngine.normalizeCzech([s])[0] }

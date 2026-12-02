@@ -1,6 +1,7 @@
 import UIKit
 import XCTest
 @testable import PDFer
+@testable import PDFerCore
 
 final class FormulaComplexityTests: XCTestCase {
     typealias C = FormulaComplexity

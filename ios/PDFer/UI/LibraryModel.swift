@@ -1,4 +1,5 @@
 import Foundation
+import PDFerCore
 import SwiftUI
 
 /// UI-facing state for the library list. All persistence goes through the repository actor.

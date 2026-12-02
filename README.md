@@ -35,6 +35,13 @@
 импорт тех же байтов не создаёт дубликат. Кэш распознавания удаляется вместе с
 документом. Удаление требует подтверждения.
 
+## Общая библиотека
+
+Разбор страницы (рендер, распознавание, колонки, заголовки, формулы) вынесен в две
+библиотеки внутри репозитория: Gradle-модуль `pdfcore/` и Swift-пакет `ios/PDFerCore`.
+Их использует само приложение и Lectus, который подключает этот репозиторий как git
+submodule. Хранилище, настройки, кэш, поиск и интерфейс остаются в приложении.
+
 ## Сборка и тесты
 
 Android, нужны Android SDK и JDK 21. Из iCloud-копии репозитория собирать через
@@ -42,8 +49,8 @@ Android, нужны Android SDK и JDK 21. Из iCloud-копии репозит
 
 ```sh
 export JAVA_HOME=/opt/homebrew/opt/openjdk@21
-./gradlew :app:assembleDebug :app:testDebugUnitTest
-./gradlew :app:connectedDebugAndroidTest   # нужен эмулятор или устройство
+./gradlew :app:assembleDebug :app:testDebugUnitTest :pdfcore:testDebugUnitTest
+./gradlew :app:connectedDebugAndroidTest :pdfcore:connectedDebugAndroidTest   # нужен эмулятор или устройство
 ```
 
 iOS, нужны Xcode и XcodeGen:

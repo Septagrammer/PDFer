@@ -5,10 +5,10 @@ import android.content.ContextWrapper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.pavlo.pdfer.data.ModelDownloader
-import com.pavlo.pdfer.data.ModelStatus
-import com.pavlo.pdfer.data.OcrQuality
-import com.pavlo.pdfer.data.TessManager
+import com.pavlo.pdfer.core.ModelDownloader
+import com.pavlo.pdfer.core.ModelStatus
+import com.pavlo.pdfer.core.OcrQuality
+import com.pavlo.pdfer.core.TessManager
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
@@ -72,7 +72,7 @@ class ModelProvisioningTest {
 
     @Test fun missingScriptModelIsReportedAsDetectionMissing() = runBlocking {
         val tm = manager { throw IOException("offline") }
-        val missing = tm.provision(OcrQuality.FAST, emptyList(), scripts = listOf(com.pavlo.pdfer.data.LangScript.ARABIC))
+        val missing = tm.provision(OcrQuality.FAST, emptyList(), scripts = listOf(com.pavlo.pdfer.core.LangScript.ARABIC))
         assertNotNull(missing)
         assertTrue(missing!!.detection)
         assertTrue(missing.codes.isEmpty())

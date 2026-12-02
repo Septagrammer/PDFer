@@ -1,6 +1,7 @@
 import UIKit
 import XCTest
 @testable import PDFer
+@testable import PDFerCore
 
 /// Shared ground truth (testdata/ocr-languages.json, bundled as a test resource) and page drawing.
 enum LangFixtures {

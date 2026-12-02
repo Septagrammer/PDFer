@@ -1,5 +1,6 @@
 import XCTest
 @testable import PDFer
+@testable import PDFerCore
 
 final class MathTextTests: XCTestCase {
     func testDetectsEquations() {

@@ -1,4 +1,5 @@
 import SwiftUI
+import PDFerCore
 import UIKit
 
 /// Builds attributed text for the reader (super/subscripts, highlights, justification).

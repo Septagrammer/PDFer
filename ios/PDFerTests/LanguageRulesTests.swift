@@ -1,6 +1,7 @@
 import UIKit
 import XCTest
 @testable import PDFer
+@testable import PDFerCore
 
 /// Pure-logic rules for the 22-language support (no OCR).
 final class LanguageRulesTests: XCTestCase {
@@ -29,9 +30,9 @@ final class LanguageRulesTests: XCTestCase {
 
     func testCzechRepairOnlyWhenCzechDetected() {
         let lines = [OCRLine(box: PxRect(left: 0, top: 0, right: 100, bottom: 20), text: "Řekl: d'ábel a t'ichý")]
-        XCTAssertEqual(PagePipeline.czechRepair(lines, languages: ["cs", "en"])[0].text, "Řekl: ďábel a ťichý")
-        XCTAssertEqual(PagePipeline.czechRepair(lines, languages: ["en"])[0].text, "Řekl: d'ábel a t'ichý")
-        XCTAssertEqual(PagePipeline.czechRepair(lines, languages: [])[0].text, "Řekl: d'ábel a t'ichý")
+        XCTAssertEqual(PageAnalyzer.czechRepair(lines, languages: ["cs", "en"])[0].text, "Řekl: ďábel a ťichý")
+        XCTAssertEqual(PageAnalyzer.czechRepair(lines, languages: ["en"])[0].text, "Řekl: d'ábel a t'ichý")
+        XCTAssertEqual(PageAnalyzer.czechRepair(lines, languages: [])[0].text, "Řekl: d'ábel a t'ichý")
     }
 
     // MARK: formula classifier

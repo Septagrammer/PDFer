@@ -5,9 +5,9 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.pavlo.pdfer.data.ColumnSplitter
-import com.pavlo.pdfer.data.ImagePrep
-import com.pavlo.pdfer.data.TableFinder
+import com.pavlo.pdfer.core.ColumnSplitter
+import com.pavlo.pdfer.core.ImagePrep
+import com.pavlo.pdfer.core.TableFinder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull

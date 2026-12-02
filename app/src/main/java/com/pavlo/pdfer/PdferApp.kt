@@ -3,7 +3,7 @@ package com.pavlo.pdfer
 import android.app.Application
 import com.pavlo.pdfer.data.LibraryRepository
 import com.pavlo.pdfer.data.SettingsStore
-import com.pavlo.pdfer.data.TessManager
+import com.pavlo.pdfer.core.TessManager
 
 /** Process-wide singletons. Kept simple — no DI framework. */
 class PdferApp : Application() {

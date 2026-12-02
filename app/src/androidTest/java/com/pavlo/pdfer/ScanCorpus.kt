@@ -13,7 +13,7 @@ import android.graphics.pdf.PdfDocument
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
-import com.pavlo.pdfer.data.PdfPageSource
+import com.pavlo.pdfer.core.PdfPageSource
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Random

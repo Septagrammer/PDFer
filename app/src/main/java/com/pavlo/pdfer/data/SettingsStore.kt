@@ -3,19 +3,18 @@ package com.pavlo.pdfer.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.pavlo.pdfer.core.Languages
+import com.pavlo.pdfer.core.OcrQuality
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 enum class ReaderTheme { LIGHT, SEPIA, DARK }
-
-/** Fast = bundled tessdata_fast; Best = downloadable tessdata_best (slower, more accurate). */
-enum class OcrQuality { FAST, BEST }
 
 data class ReaderSettings(
     val fontSizeSp: Int = 19,

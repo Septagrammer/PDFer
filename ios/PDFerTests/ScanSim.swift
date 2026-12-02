@@ -1,6 +1,7 @@
 import UIKit
 import XCTest
 @testable import PDFer
+@testable import PDFerCore
 
 /// Synthetic documents with known ground truth, optionally degraded like a scan.
 enum ScanSim {

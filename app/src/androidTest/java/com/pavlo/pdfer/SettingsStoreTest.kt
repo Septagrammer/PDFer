@@ -3,7 +3,7 @@ package com.pavlo.pdfer
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.pavlo.pdfer.data.OcrQuality
+import com.pavlo.pdfer.core.OcrQuality
 import com.pavlo.pdfer.data.ReaderSettings
 import com.pavlo.pdfer.data.ReaderTheme
 import com.pavlo.pdfer.data.SettingsStore

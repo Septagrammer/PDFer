@@ -1,6 +1,7 @@
 import UIKit
 import XCTest
 @testable import PDFer
+@testable import PDFerCore
 
 enum TestSupport {
     /// A fresh unique temp directory.

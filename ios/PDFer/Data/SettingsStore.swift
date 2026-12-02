@@ -1,4 +1,5 @@
 import Foundation
+import PDFerCore
 
 /// Persists reader settings in UserDefaults. UI keeps transient slider values locally and
 /// calls `update` only when a gesture ends.

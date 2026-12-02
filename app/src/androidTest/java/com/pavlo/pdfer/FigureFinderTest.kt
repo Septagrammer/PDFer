@@ -6,7 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.pavlo.pdfer.data.FigureFinder
+import com.pavlo.pdfer.core.FigureFinder
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith

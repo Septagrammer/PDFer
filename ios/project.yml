@@ -11,12 +11,17 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     TARGETED_DEVICE_FAMILY: "1,2"
     SWIFT_STRICT_CONCURRENCY: minimal
+packages:
+  PDFerCore:
+    path: PDFerCore
 targets:
   PDFer:
     type: application
     platform: iOS
     sources:
       - path: PDFer
+    dependencies:
+      - package: PDFerCore
     info:
       path: PDFer/Info.plist
       properties:

@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import PDFerCore
 import UIKit
 
 enum PageContent: Equatable {

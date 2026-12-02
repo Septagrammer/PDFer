@@ -7,9 +7,9 @@ import android.graphics.Color
 import android.graphics.Paint
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.pavlo.pdfer.data.ColumnSplitter
-import com.pavlo.pdfer.data.OcrQuality
-import com.pavlo.pdfer.data.TessManager
+import com.pavlo.pdfer.core.ColumnSplitter
+import com.pavlo.pdfer.core.OcrQuality
+import com.pavlo.pdfer.core.TessManager
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import org.junit.Test

@@ -2,7 +2,7 @@ package com.pavlo.pdfer
 
 import android.graphics.Bitmap
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.pavlo.pdfer.data.ImagePrep
+import com.pavlo.pdfer.core.ImagePrep
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test

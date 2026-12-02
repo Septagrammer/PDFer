@@ -3,8 +3,8 @@ package com.pavlo.pdfer
 import android.graphics.Bitmap
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.pavlo.pdfer.data.PdfPageSource
-import com.pavlo.pdfer.data.downscaled
+import com.pavlo.pdfer.core.PdfPageSource
+import com.pavlo.pdfer.core.downscaled
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull

@@ -8,7 +8,8 @@ Personal project. Both platforms must keep feature parity; OCR language set and
 post-OCR text rules are specified once in `## OCR languages` below.
 
 ## Stack
-- Kotlin + Jetpack Compose, single `:app` module, MVVM, no DI framework.
+- Kotlin + Jetpack Compose, MVVM, no DI framework. Two modules: `:app` (storage, settings,
+  cache formats, search, UI) and `:pdfcore` (page analysis library, see `## Shared core`).
 - minSdk 26, compileSdk/targetSdk 35.
 - OCR: `cz.adaptech.tesseract4android:tesseract4android:4.9.0` (via **JitPack**, not
   Maven Central - the `maven { url "https://jitpack.io" }` repo in settings.gradle.kts
@@ -17,7 +18,7 @@ post-OCR text rules are specified once in `## OCR languages` below.
   app storage on import).
 - Languages: 22, auto-detected (see `## OCR languages`).
   - FAST (default): tessdata_fast for eng/rus/ukr/ces bundled in
-    `app/src/main/assets/tessdata/`; other languages and `script/*` detection models are
+    `pdfcore/src/main/assets/tessdata/`; other languages and `script/*` detection models are
     downloaded on demand into `filesDir/tessdata/`.
   - BEST: tessdata_best downloaded per language on demand into `filesDir/best/tessdata/`.
     Needs INTERNET permission. All downloads: one serialized path, temp file + fsync +
@@ -25,6 +26,36 @@ post-OCR text rules are specified once in `## OCR languages` below.
     never cached.
   - Language ID for Latin scripts: Google ML Kit Language ID (on-device, ~+7.5 MB APK),
     pure-Kotlin fallback classifier.
+
+## Shared core (2026-12-02)
+
+Page analysis lives in two libraries inside this repo. PDFer uses them, and Lectus (the TTS
+reader) includes this repo as a git submodule and builds the same sources. A change to their
+public API or behavior changes Lectus PDF import too.
+
+- Android: Gradle module `pdfcore/` (`com.android.library`, package `com.pavlo.pdfer.core`):
+  `PagePipeline` (+ `AnalyzedPage`/`AnalyzedPara`), `TessManager`, `PdfPageSource`, `ImagePrep`,
+  `ColumnSplitter`, `TableFinder`, `FigureFinder`, `FormulaComplexity`, `MathText`, `Reflow`,
+  `OcrDebris`, `ScriptText`, `CzechText`, `LanguageDetector`, `LanguageId`, `Languages`,
+  `TextPara`, `OcrQuality`, the bundled `tessdata` assets and the `INTERNET` permission.
+  `pdfcore/build.gradle.kts` must stay self-contained (plugins by id without versions, literal
+  dependency coordinates, no version catalog): Lectus includes the directory into its own
+  build (AGP 8.7.0, Kotlin 2.0.21, Gradle 8.10.2).
+  A consumer app must add the JitPack repository and `androidResources { noCompress +=
+  "traineddata" }`; R8 keep rules for tesseract4android ship in `pdfcore/consumer-rules.pro`.
+- iOS: local Swift package `ios/PDFerCore` (no dependencies): `PdfPageSource`, `PixelImage`,
+  `ImagePrep`, `ColumnSplitter`, `FigureFinder`, `OCREngine` (+ `ParagraphBuilder`),
+  `OCRLanguages` (+ `LanguageDetector`), `Reflow`, `MathText`, `FormulaComplexity`,
+  `CzechRepair`, `CoreModels` (`PxRect`, `TextPara`, `OcrQuality`) and `PageAnalyzer`
+  (`HeadingDetector`, `ResolvedPara`, `PageAnalysis`). `PageAnalyzer.analyze` does render
+  through figure detection with no repository or file I/O.
+- The apps keep `LibraryRepository`, settings, `DocumentRef`, `PageElement`,
+  `StoredPage`/`StoredElement`, search and UI. In the notes below, `data/X` for a type listed
+  above now means `pdfcore/.../core/X` (Android) or `PDFerCore/Sources/PDFerCore/X` (iOS).
+- Tests that need `internal` members of moved Android code live in `pdfcore/src/test` and
+  `pdfcore/src/androidTest`. iOS tests stay in `PDFerTests` and use
+  `@testable import PDFerCore` through the host app; do not link the package into
+  `PDFerTests` (it would duplicate the module).
 
 ## Toolchain gotcha
 AGP 8.7 does NOT work with the machine default JDK (25/26). **Build with JDK 21**
@@ -193,6 +224,10 @@ prefetch, variant cache, live theme all working.
 
 ## Tests
 JDK 21 for all gradle commands (see toolchain gotcha above).
+Run 2026-12-02 after the core extraction, AVD `pdfer35`: 121 JVM (28 `:app` + 93 `:pdfcore`)
+and 102 instrumented (95 `:app` + 7 `:pdfcore`), all green. Commands:
+`./gradlew :app:testDebugUnitTest :pdfcore:testDebugUnitTest` and
+`./gradlew :app:connectedDebugAndroidTest :pdfcore:connectedDebugAndroidTest`.
 Independent full run 2026-11-27 on AVD `pdfer35`: 109 JVM + 87 instrumented, all green
 (incl. `QualityBenchmarkTest`, `CzechDiacriticsBenchmarkTest`, `LanguageBenchmarkTest` for
 all 22 languages, `MultiLangPagesTest`, `ModelProvisioningTest`, `HindiScriptTest`,
@@ -298,7 +333,13 @@ Verified on the iOS 27.2 simulator (2026-11-27, independent full run: 123 + 14 g
 file-provider/security-scoped picker, share-sheet "Open in" delivery (only the Inbox path is
 simulated), VoiceOver, memory/performance on large scans, scanned (non-digital) PDFs.
 
-Architecture map (`ios/PDFer/`):
+Since 2026-12-02 the analysis files live in the `ios/PDFerCore` package (see `## Shared core`);
+`Data/PagePipeline` is now cache + document languages + crops + save around
+`PageAnalyzer`. Full scheme run after the extraction: 173 unit + 17 UI tests green on the
+iOS 27.2 simulator. Standalone package build:
+`cd ios/PDFerCore && xcodebuild -scheme PDFerCore -destination 'generic/platform=iOS Simulator' build`.
+
+Architecture map (`ios/PDFer/`, written before the extraction):
 - `Data/Models` - `DocumentRef`, `PxRect`, `TextPara`, `PageElement`, `StoredPage`/`StoredElement`
   (Codable; `image` is a file name relative to the page cache dir, not an absolute path),
   `ReaderSettings` (+`ocrVariant`), `ReaderTheme`, `OcrQuality`.

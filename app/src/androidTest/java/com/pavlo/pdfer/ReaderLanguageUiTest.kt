@@ -15,8 +15,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.pavlo.pdfer.data.LangScript
-import com.pavlo.pdfer.data.OcrQuality
+import com.pavlo.pdfer.core.LangScript
+import com.pavlo.pdfer.core.OcrQuality
 import com.pavlo.pdfer.ui.ReaderScreen
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals

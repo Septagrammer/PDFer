@@ -1,5 +1,6 @@
 import XCTest
 @testable import PDFer
+@testable import PDFerCore
 
 final class MultilingualPipelineTests: XCTestCase {
     private let en = ["The quick brown fox jumps", "over the lazy dog today"]

@@ -47,8 +47,8 @@ android {
             assets.srcDir("../testdata")
         }
     }
-    // tessdata_fast files are already compressed enough; keep them uncompressed
-    // so we can copy them out fast, but don't re-compress.
+    // tessdata_fast files (bundled by :pdfcore) are already compressed enough; keep them uncompressed
+    // so we can copy them out fast, but don't re-compress. Packaging options are set by the app.
     androidResources {
         noCompress += "traineddata"
     }
@@ -69,9 +69,8 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.documentfile)
     implementation(libs.kotlinx.serialization.json)
-    implementation(libs.tesseract4android)
-    // On-device language identification (bundled model, no Play services needed).
-    implementation("com.google.mlkit:language-id:17.0.6")
+    // PDF page analysis (OCR, layout, language detection, bundled tessdata_fast models).
+    implementation(project(":pdfcore"))
     debugImplementation(libs.androidx.ui.tooling)
 
     testImplementation(libs.junit)

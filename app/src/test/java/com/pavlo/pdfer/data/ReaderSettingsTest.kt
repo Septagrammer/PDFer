@@ -1,5 +1,6 @@
 package com.pavlo.pdfer.data
 
+import com.pavlo.pdfer.core.OcrQuality
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test

@@ -1,5 +1,6 @@
 package com.pavlo.pdfer.data
 
+import com.pavlo.pdfer.core.ScriptText
 import java.text.BreakIterator
 import java.text.Normalizer
 import java.util.Locale

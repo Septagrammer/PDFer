@@ -3,9 +3,9 @@ package com.pavlo.pdfer
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.pavlo.pdfer.data.ImagePrep
-import com.pavlo.pdfer.data.OcrQuality
-import com.pavlo.pdfer.data.TessManager
+import com.pavlo.pdfer.core.ImagePrep
+import com.pavlo.pdfer.core.OcrQuality
+import com.pavlo.pdfer.core.TessManager
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
