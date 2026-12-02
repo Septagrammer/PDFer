@@ -193,6 +193,10 @@ final class HeadingRuleTests: XCTestCase {
     func testWeakSignalStillPromotesPlainShortTitle() {
         XCTAssertTrue(HeadingDetector.resolve([short("Short Title", lh: 33)] + body())[0].heading)
     }
+    func testEqualsInShortJapaneseLabelStaysText() {
+        let result = HeadingDetector.resolve([short("合計 = 三", lh: 30)] + body())
+        XCTAssertFalse(result[0].formula)
+    }
     func testStrongSignalOverridesFormulaAndSentence() {
         XCTAssertTrue(HeadingDetector.resolve([short("E = mc^2", lh: 50)] + body())[0].heading)
         XCTAssertTrue(HeadingDetector.resolve([short("Big sentence.", lh: 45)] + body())[0].heading)

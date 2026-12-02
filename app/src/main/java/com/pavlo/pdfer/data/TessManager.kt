@@ -344,6 +344,25 @@ class TessManager(
             }
         }
 
+    /** Recognize a small block of text (a formula region: stacked lines, several parts) as one block. */
+    suspend fun recognizeBlock(
+        bitmap: Bitmap, quality: OcrQuality, langs: Collection<String> = Languages.bundled,
+    ): String =
+        withContext(Dispatchers.Default) {
+            mutex.withLock {
+                val r = resolve(quality, langs)
+                val t = engineFor(r.dir, r.lang)
+                try {
+                    t.pageSegMode = TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK
+                    t.setImage(bitmap)
+                    t.getUTF8Text().orEmpty().trim()
+                } finally {
+                    t.clear()
+                    t.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
+                }
+            }
+        }
+
     /** Recognize a single text line (one table cell crop). */
     suspend fun recognizeLine(
         bitmap: Bitmap, quality: OcrQuality, langs: Collection<String> = Languages.bundled,
@@ -381,12 +400,16 @@ class TessManager(
 
                     // Pass 1: text-line boxes → page median line height (body text size).
                     val lineBoxes = ArrayList<Rect>()
+                    val lineText = HashMap<Rect, String>()
                     val it1 = t.resultIterator
                     it1.begin()
                     val line = TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE
                     do {
                         val b = it1.getBoundingRect(line)
-                        if (b != null && b.height() > 0 && b.width() > 0) lineBoxes.add(b)
+                        if (b != null && b.height() > 0 && b.width() > 0) {
+                            lineBoxes.add(b)
+                            lineText[b] = it1.getUTF8Text(line).orEmpty().trim()
+                        }
                     } while (it1.next(line))
                     val median = medianHeight(lineBoxes)
 
@@ -404,8 +427,23 @@ class TessManager(
                             if (box != null && box.width() > 0 && box.height() > 0) {
                                 val lh = paraLineHeight(box, lineBoxes)
                                 val heading = median > 0f && lineBoxes.size >= 3 && lh >= median * 1.25f
-                                out.add(TextPara(box, text, heading, lh.toInt()))
-                                confs.add(it2.confidence(para))
+                                val pc = it2.confidence(para)
+                                val lines = lineBoxes.filter { box.contains(it) }
+                                val split = (1 until lines.size).firstOrNull { i ->
+                                    lines[i].top - lines[i - 1].bottom > lh * 1.5f &&
+                                        MathText.isFormulaLike(lineText[lines[i - 1]].orEmpty())
+                                }
+                                if (split == null) {
+                                    out.add(TextPara(box, text, heading, lh.toInt(), confidence = pc))
+                                    confs.add(pc)
+                                } else {
+                                    for (group in listOf(lines.take(split), lines.drop(split))) {
+                                        val bounds = Rect(group.first())
+                                        group.forEach { bounds.union(it) }
+                                        out.add(TextPara(bounds, group.joinToString("\n") { lineText[it].orEmpty() }, heading, lh.toInt(), confidence = pc))
+                                        confs.add(pc)
+                                    }
+                                }
                             }
                         }
                     } while (it2.next(para))
@@ -485,7 +523,7 @@ class TessManager(
                 val chars1 = p.text.count { !it.isWhitespace() }; val chars2 = text2.count { !it.isWhitespace() }
                 val better = conf2 >= conf + (if (mixed) 0f else REREAD_GAIN) && chars2 >= chars1 * 0.8
                 android.util.Log.d("TessManager", "reread conf $conf -> $conf2 ${if (better) "ACCEPT" else "keep"}: ${text2.take(40)}")
-                if (better) p.copy(text = text2) else p
+                if (better) p.copy(text = text2, confidence = conf2.toFloat()) else p
             } finally {
                 engine.clear()
                 engine.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO

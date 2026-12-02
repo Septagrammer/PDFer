@@ -36,6 +36,16 @@ actor PdfPageSource {
 
     static func pageCount(of url: URL) throws -> Int { try open(url).pageCount }
 
+    func embeddedLine(_ index: Int, at rect: PxRect, width: Int, height: Int) -> String? {
+        guard let page = document.page(at: index), page.rotation == 0 else { return nil }
+        let bounds = page.bounds(for: .cropBox)
+        let sx = bounds.width / CGFloat(width), sy = bounds.height / CGFloat(height)
+        let selection = CGRect(x: bounds.minX + CGFloat(rect.left) * sx,
+                               y: bounds.maxY - CGFloat(rect.bottom) * sy,
+                               width: CGFloat(rect.width) * sx, height: CGFloat(rect.height) * sy)
+        return page.selection(for: selection)?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// Render `index` at roughly `dpi`, capping the longest side at `maxPx`.
     func render(_ index: Int, dpi: Double = 300, maxPx: Int = 3000) throws -> PixelImage {
         guard let page = document.page(at: index) else { throw PdfError.pageMissing(index) }

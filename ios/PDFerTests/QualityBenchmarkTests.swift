@@ -23,6 +23,7 @@ final class QualityBenchmarkTests: XCTestCase {
         // This is an OS-level difference, not a regression.
         "formulas/clean/found": (0.75, nil), "formulas/scan/found": (0.8, nil),
         "formulas/clean/classified": (0.8, nil), "formulas/scan/classified": (0.8, nil),
+        "formulas/clean/simpleStayText": (0.8, nil), "formulas/scan/simpleStayText": (0.6, nil),
         "mixed/clean/heading": (1, nil), "mixed/clean/figure": (1, nil), "mixed/clean/order": (1, nil),
         "mixed/scan/heading": (1, nil), "mixed/scan/figure": (1, nil), "mixed/scan/order": (1, nil),
         "mixed/scan/figureCount": (nil, 1), "mixed/clean/figureCount": (nil, 1),
@@ -159,6 +160,7 @@ final class QualityBenchmarkTests: XCTestCase {
                 }
             }) {
                 let els = try await S.layout(url, in: dir)
+                print("BENCH", name, variant, S.texts(els))
                 let t = tableScore(els)
                 record(name, variant, "rowsOK", t.rowsOK)
                 record(name, variant, "cells", t.cells)
@@ -179,11 +181,12 @@ final class QualityBenchmarkTests: XCTestCase {
         }) {
             let els = try await S.layout(url, in: dir)
             var classified = 0, cerSum = 0.0, found = 0
+            var simpleFound = 0, simpleText = 0
             for f in Self.formulas {
                 // the element that best matches this formula
                 let best = els.compactMap { e -> (String, Bool, Double)? in
                     switch e {
-                    case .formula(let t): return (t, true, S.cer(f, t))
+                    case .formula(let t), .formulaImage(_, _, _, let t, _): return (t, true, S.cer(f, t))
                     case .paragraph(let t), .heading(let t): return (t, false, S.cer(f, t))
                     case .figure: return nil
                     }
@@ -191,10 +194,49 @@ final class QualityBenchmarkTests: XCTestCase {
                 guard let b = best, b.2 < 0.6 else { continue }
                 found += 1; cerSum += b.2
                 if b.1 { classified += 1 }
+                if f != "α β π Σ" {
+                    simpleFound += 1
+                    // a simple formula must stay TEXT (.formula), never become an image
+                    if els.contains(where: { if case .formula(let t) = $0 { return S.cer(f, t) < 0.6 } else { return false } }) { simpleText += 1 }
+                }
             }
+            record("formulas", variant, "simpleStayText", simpleFound == 0 ? 0 : Double(simpleText) / Double(simpleFound))
             record("formulas", variant, "found", Double(found) / Double(Self.formulas.count))
             record("formulas", variant, "classified", Double(classified) / Double(Self.formulas.count))
             record("formulas", variant, "cer", found == 0 ? 1 : cerSum / Double(found))
+        }
+    }
+
+    /// Complex formulas become images with non-empty alt text.
+    func testComplexFormulasBecomeImages() async throws {
+        let dir = TestSupport.tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let intro = "The following expressions appear in the text of this chapter and are discussed in turn below."
+        for (variant, url) in try await variants(dir, "formulas-complex", {
+            var y = S.para(intro, x: 72, y: 90, w: 468, font: S.serif(13)) + 30
+            // stacked fraction (a+b) over 2, drawn with a bar
+            S.para("a + b", x: 80, y: y, w: 80, font: S.serif(16))
+            S.line(72, y + 24, 150, y + 24)
+            S.para("2", x: 106, y: y + 27, w: 30, font: S.serif(16))
+            y += 80
+            // integral with limits
+            S.para("∫", x: 72, y: y, w: 30, font: S.serif(34))
+            S.para("1", x: 96, y: y - 4, w: 20, font: S.serif(11))
+            S.para("0", x: 92, y: y + 40, w: 20, font: S.serif(11))
+            S.para("x dx = 1/2", x: 112, y: y + 10, w: 200, font: S.serif(16))
+            y += 90
+            y = S.para("Σ αi βi = π γ", x: 72, y: y, w: 400, font: S.serif(16)) + 30
+            S.para("√(x² + y²) = r", x: 72, y: y, w: 400, font: S.serif(16))
+        }) {
+            let els = try await S.layout(url, in: dir)
+            let imgs = els.compactMap { e -> String? in if case .formulaImage(_, _, _, let alt, _) = e { return alt } else { return nil } }
+            record("formulas-complex", variant, "imageCount", Double(imgs.count))
+            XCTAssertTrue(imgs.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).isEmpty }, "alt must not be empty")
+            XCTAssertGreaterThanOrEqual(imgs.count, 4, "\(variant): \(els)")
+            // the intro stays prose
+            XCTAssertTrue(S.texts(els).contains { $0.contains("following expressions") })
+            let fig = els.filter { if case .formulaImage(let u, _, _, _, let lh) = $0 {
+                return FileManager.default.fileExists(atPath: u.path) && lh > 0 } else { return false } }.count
+            XCTAssertEqual(fig, imgs.count, "every formula image has its crop file and a source line height")
         }
     }
 

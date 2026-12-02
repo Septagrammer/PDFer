@@ -44,12 +44,12 @@ class LanguageSupportTest {
 
     @Test fun variantKeyIncludesSortedLanguageSet() {
         val s = ReaderSettings()
-        assertEquals("fast_e1_cs-en", s.ocrVariant(listOf("en", "cs")))
+        assertEquals("fast_e1_cs-en_p2", s.ocrVariant(listOf("en", "cs")))
         assertEquals(s.ocrVariant(listOf("cs", "en")), s.ocrVariant(listOf("en", "cs")))
         assertNotEquals(s.ocrVariant(listOf("cs")), s.ocrVariant(listOf("cs", "en")))
         assertNotEquals(s.ocrVariant(listOf("de")), s.ocrVariant(listOf("fr")))
-        assertEquals("fast_e1_auto", s.ocrVariant(emptyList()))
-        assertEquals("best_e0_ar", ReaderSettings(quality = OcrQuality.BEST, enhance = false).ocrVariant(listOf("ar")))
+        assertEquals("fast_e1_auto_p2", s.ocrVariant(emptyList()))
+        assertEquals("best_e0_ar_p2", ReaderSettings(quality = OcrQuality.BEST, enhance = false).ocrVariant(listOf("ar")))
     }
 
     @Test fun oldFourLanguageCacheKeysNeverMatch() {

@@ -187,7 +187,8 @@ enum ParagraphBuilder {
         let merged: [OCRLine] = rows.map { r in
             let parts = r.sorted { rtl ? $0.box.right > $1.box.right : $0.box.left < $1.box.left }
             return OCRLine(box: parts.dropFirst().reduce(parts[0].box) { $0.union($1.box) },
-                           text: parts.map { $0.text }.joined(separator: " "))
+                           text: parts.map { $0.text }.joined(separator: " "),
+                           confidence: parts.map { $0.confidence }.reduce(0, +) / Float(parts.count))
         }
 
         // 2. Split rows into paragraphs.
@@ -210,7 +211,8 @@ enum ParagraphBuilder {
             let box = p.dropFirst().reduce(p[0].box) { $0.union($1.box) }
             return TextPara(box: box,
                             text: p.map { $0.text }.joined(separator: "\n"),
-                            lineHeightPx: median(p.map { $0.box.height }))
+                            lineHeightPx: median(p.map { $0.box.height }),
+                            confidence: p.map { $0.confidence }.reduce(0, +) / Float(p.count))
         }
     }
 }

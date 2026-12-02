@@ -32,8 +32,7 @@ class HindiScriptTest {
         val missing = runBlocking { tess.provision(OcrQuality.BEST, listOf("hi")) }
         org.junit.Assume.assumeTrue("tessdata_best not downloadable (offline)", missing == null)
         val (lines, cer) = run("clean", OcrQuality.BEST)
-        // BEST clean still drops two matras (was 0.117 before the fragment fix); capped, not solved.
-        assertTrue("Hindi BEST clean CER $cer", cer < 0.07)
+        assertTrue("Hindi BEST clean CER $cer", cer < 0.03)
         assertTrue("fragment line in $lines", lines.none { l -> l.count { !it.isWhitespace() } < 4 })
     }
 

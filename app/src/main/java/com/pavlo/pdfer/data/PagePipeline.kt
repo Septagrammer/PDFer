@@ -9,6 +9,12 @@ import kotlin.math.abs
 /** A paragraph after collapsing line wraps, flagged as formula and/or heading. */
 data class AnalyzedPara(
     val box: Rect, val text: String, val formula: Boolean, val heading: Boolean = false,
+    /** Mean OCR confidence of the paragraph, 0..100. */
+    val confidence: Float = 100f,
+    /** A formula too complex for text ([FormulaComplexity]): shown as a crop of [box] (the whole formula region). */
+    val complex: Boolean = false,
+    /** Page body line height (px) the complexity decision used; the reader scales a formula image by it. */
+    val bodyLinePx: Int = 0,
 )
 
 /**
@@ -37,6 +43,56 @@ object HeadingRule {
         val singleLine = boxHeight < median * 2f
         return tall || (shortLine && singleLine && lineHeight >= median * 1.05f)
     }
+}
+
+/** Input scale normalisation for OCR (see [PagePipeline.analyze]). */
+object InputScale {
+    /** Body line heights (px of the OCR page) above [MAX_LINE] are scaled down to [TARGET_LINE]; below [MIN_LINE] up to [UP_LINE]. */
+    const val TARGET_LINE = 40
+    const val MAX_LINE = 52
+    const val MIN_LINE = 24
+    const val UP_LINE = 30
+    const val MAX_UP = 2f
+
+    /** Resampling factor for a page whose median text-line height is [lineHeight] px (1 = leave alone). */
+    fun factor(lineHeight: Int): Float = when {
+        lineHeight <= 0 -> 1f
+        lineHeight > MAX_LINE -> TARGET_LINE.toFloat() / lineHeight
+        lineHeight in 8 until MIN_LINE -> minOf(MAX_UP, UP_LINE.toFloat() / lineHeight)
+        else -> 1f
+    }
+
+    /** Scripts whose reads are re-done at several scales and voted on. */
+    val VOTING_SCRIPTS = setOf(LangScript.DEVANAGARI, LangScript.ARABIC)
+
+    /** Scales to read at: the normalised [base], a fifth smaller and a quarter larger (1 = the page as rendered). */
+    fun votingFactors(base: Float): List<Float> = listOf(base, base * 0.8f, base * 1.25f).map { if (kotlin.math.abs(it - 1f) < 0.02f) 1f else it }.distinct()
+
+    /** Index of the consensus text: the one with the smallest total edit distance to the others (ties: higher confidence). */
+    fun consensus(texts: List<String>, confidences: List<Double>): Int {
+        if (texts.size < 3) return confidences.indices.maxByOrNull { confidences[it] } ?: 0
+        val cost = texts.indices.map { i -> texts.indices.sumOf { j -> if (i == j) 0 else editDistance(texts[i], texts[j]) } }
+        return texts.indices.minWithOrNull(compareBy<Int> { cost[it] }.thenByDescending { confidences[it] })!!
+    }
+
+    fun editDistance(a: String, b: String): Int {
+        var prev = IntArray(b.length + 1) { it }; var cur = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            cur[0] = i
+            for (j in 1..b.length) cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+            val t = prev; prev = cur; cur = t
+        }
+        return prev[b.length]
+    }
+
+    /** Maps a paragraph recognized on the resampled page back to page pixels. */
+    fun toPage(p: TextPara, factor: Float): TextPara = p.copy(
+        box = Rect(
+            Math.round(p.box.left / factor), Math.round(p.box.top / factor),
+            Math.round(p.box.right / factor), Math.round(p.box.bottom / factor),
+        ),
+        lineHeightPx = Math.round(p.lineHeightPx / factor),
+    )
 }
 
 /**
@@ -172,7 +228,8 @@ object PagePipeline {
             if (abs(angle) >= ImagePrep.MIN_SKEW) {
                 withContext(Dispatchers.Default) { ImagePrep.rotate(rendered, angle).also { rendered.recycle() } }
             } else rendered
-        val ocrBmp = if (enhance) withContext(Dispatchers.Default) { ImagePrep.binarize(aligned) } else aligned
+        val full = if (enhance) withContext(Dispatchers.Default) { ImagePrep.binarize(aligned) } else aligned
+        val ocrBmp = full
 
         // Language: given for the document, otherwise detected here.
         var detection: Detection? = null
@@ -197,8 +254,32 @@ object PagePipeline {
                 if (alt.stats.mean > rec.stats.mean) { rec = alt; langs = d.languages; detection = d }
             }
         }
+        // Devanagari and Arabic read unstably at the render scale (a crisp 18 pt page lost matras that a blurred scan
+        // kept): re-read at several scales around the normalised line height and keep the consensus read.
+        var factor = 1f
+        val script = Languages.get(langs.first())?.script
+        if (quality == OcrQuality.BEST && script in InputScale.VOTING_SCRIPTS) {
+            val lineHeight = withContext(Dispatchers.Default) { ImagePrep.estimateLineHeight(full) }
+            val base = InputScale.factor(lineHeight)
+            android.util.Log.d("PagePipeline", "lineHeight=$lineHeight base=$base")
+            val candidates = ArrayList<Triple<Recognized, Float, String>>()
+            for (f in InputScale.votingFactors(base)) {
+                val r = if (f == 1f) rec else {
+                    val bmp = withContext(Dispatchers.Default) {
+                        val scaled = Bitmap.createScaledBitmap(
+                            aligned, (aligned.width * f).toInt().coerceAtLeast(1), (aligned.height * f).toInt().coerceAtLeast(1), true,
+                        )
+                        if (enhance) ImagePrep.binarize(scaled).also { scaled.recycle() } else scaled
+                    }
+                    recognize(bmp, quality, langs, tess).also { bmp.recycle() }
+                }
+                candidates += Triple(r, f, r.paras.joinToString(" ") { it.text }.replace(Regex("\\s+"), " ").trim())
+            }
+            val pick = InputScale.consensus(candidates.map { it.third }, candidates.map { it.first.stats.mean })
+            rec = candidates[pick].first; factor = candidates[pick].second
+        }
         if (ocrBmp !== aligned) ocrBmp.recycle()
-        val paras = rec.paras
+        val paras = if (factor == 1f) rec.paras else rec.paras.map { InputScale.toPage(it, factor) }
 
         // Decide headings against PAGE-wide medians (consistent across columns). A heading
         // is either clearly taller than body text, OR a short standalone line (not a
@@ -223,11 +304,98 @@ object PagePipeline {
             if (p.table && OcrDebris.isRuleDebris(collapsed)) return@mapNotNull null
             if (p.table) return@mapNotNull AnalyzedPara(p.box, collapsed, formula = false, heading = false)
             val formulaLike = MathText.isFormulaLike(collapsed)
-            val heading = isHeading(p, formulaLike)
+            // A tall formula-like line with a math operator is a formula (shown as an image by FormulaComplexity),
+            // not a heading; tall formula-like lines without one ("Results (2020)") stay headings.
+            val heading = isHeading(p, formulaLike) && !(formulaLike && MathText.hasOperator(collapsed))
             // Headings stay headings; only non-heading lines are tested for formula-ness.
-            AnalyzedPara(p.box, collapsed, !heading && formulaLike, heading)
+            AnalyzedPara(p.box, collapsed, !heading && formulaLike, heading, p.confidence)
         }
-        val figures = withContext(Dispatchers.Default) { FigureFinder.find(aligned, resolved.map { it.box }) }
-        return AnalyzedPage(resolved, figures, aligned, langs, detection, rec.stats.mean)
+        val bin = withContext(Dispatchers.Default) { ImagePrep.binarize(aligned) }   // despeckled ink map for formula regions
+        var classified = withContext(Dispatchers.Default) { markComplexFormulas(aligned, bin, resolved, median) }
+        classified = addOrphanFractions(aligned, bin, classified, median, quality, langs, tess)
+        bin.recycle()
+        val figures = withContext(Dispatchers.Default) { FigureFinder.find(aligned, classified.map { it.box }) }
+        return AnalyzedPage(classified, figures, aligned, langs, detection, rec.stats.mean)
+    }
+
+    /**
+     * Formula image fallback: every formula paragraph is tested with [FormulaComplexity]. A formula with a
+     * fraction bar swallows the numerator/denominator paragraphs around the bar (their text is joined, top to
+     * bottom, into the formula's text) and its [AnalyzedPara.box] grows to the whole stacked region.
+     */
+    /**
+     * Fraction bars lying in territory Tesseract recognized nothing in (it drops lone numerators/denominators):
+     * the region is read as one block for its alt text and inserted in reading order as a complex formula.
+     */
+    private suspend fun addOrphanFractions(
+        aligned: Bitmap, bin: Bitmap, paras: List<AnalyzedPara>, median: Int,
+        quality: OcrQuality, langs: List<String>, tess: TessManager,
+    ): List<AnalyzedPara> {
+        if (median <= 0) return paras
+        val regions = withContext(Dispatchers.Default) { FormulaComplexity.findOrphanFractions(aligned, bin, paras.map { it.box }, median) }
+        if (regions.isEmpty()) return paras
+        val out = ArrayList(paras)
+        for (r in regions) {
+            val pad = 12
+            val crop = withContext(Dispatchers.Default) {
+                val padded = Bitmap.createBitmap(r.width() + 2 * pad, r.height() + 2 * pad, Bitmap.Config.ARGB_8888)
+                padded.eraseColor(android.graphics.Color.WHITE)
+                val src = Bitmap.createBitmap(bin, r.left, r.top, r.width(), r.height())
+                android.graphics.Canvas(padded).drawBitmap(src, pad.toFloat(), pad.toFloat(), null)
+                src.recycle(); padded
+            }
+            val alt = tess.recognizeBlock(crop, quality, langs).replace(Regex("\\s+"), " ").trim().ifEmpty { "formula" }
+            crop.recycle()
+            val para = AnalyzedPara(Rect(r), alt, formula = true, confidence = 0f, complex = true, bodyLinePx = median)
+            val at = out.indexOfFirst { it.box.top > r.top && minOf(it.box.right, r.right) - maxOf(it.box.left, r.left) > 0 }
+                .let { if (it >= 0) it else out.indexOfFirst { p -> p.box.top > r.top } }
+            if (at >= 0) out.add(at, para) else out += para
+        }
+        return out
+    }
+
+    internal fun markComplexFormulas(aligned: Bitmap, bin: Bitmap, paras: List<AnalyzedPara>, bodyMedian: Int): List<AnalyzedPara> {
+        val gone = HashSet<Int>()
+        val replacements = HashMap<Int, AnalyzedPara>()
+        for ((i, p) in paras.withIndex()) {
+            if (i in gone) continue
+            if (!p.formula || p.heading) continue
+            val lineH = if (bodyMedian > 0) bodyMedian else p.box.height()
+            val bar = FormulaComplexity.findFractionBar(aligned, p.box, lineH)
+            val region = Rect(p.box)
+            region.union(FormulaComplexity.extendOverUnclaimedInk(bin, p.box, paras.filterIndexed { k, _ -> k != i }.map { it.box }, lineH))
+            var text = p.text
+            var conf = p.confidence
+            if (bar != null) {
+                region.union(Rect(bar.left, bar.inkTop, bar.right + 1, bar.inkBottom + 1))
+                // Stacked parts: paragraphs whose centre lies inside the bar's numerator/denominator region.
+                val stacked = ArrayList<AnalyzedPara>()
+                paras.forEachIndexed { j, q ->
+                    if (j != i && j !in gone && !q.heading &&
+                        q.box.centerY() in region.top..region.bottom && q.box.centerX() in region.left..region.right
+                    ) { stacked += q; gone += j; region.union(q.box) }
+                }
+                // Same-row neighbours ("... = c" beside the fraction): centre within 0.6 line heights of the
+                // bar, at most 1.5 line heights from the region.
+                val rowLo = bar.top - (lineH * 0.6f).toInt(); val rowHi = bar.bottom + (lineH * 0.6f).toInt()
+                val reach = (lineH * 1.5f).toInt()
+                val left = ArrayList<AnalyzedPara>(); val right = ArrayList<AnalyzedPara>()
+                val core = Rect(region)
+                paras.forEachIndexed { j, q ->
+                    if (j == i || j in gone || q.heading || q.box.centerY() !in rowLo..rowHi) return@forEachIndexed
+                    when {
+                        q.box.right <= core.left && core.left - q.box.right <= reach -> { left += q; gone += j; region.union(q.box) }
+                        q.box.left >= core.right && q.box.left - core.right <= reach -> { right += q; gone += j; region.union(q.box) }
+                    }
+                }
+                // Text order: left neighbours, then numerator ... denominator, then right neighbours.
+                val parts = left.sortedBy { it.box.left } + (listOf(p) + stacked).sortedBy { it.box.top } + right.sortedBy { it.box.left }
+                text = parts.joinToString(" ") { it.text }
+                conf = parts.map { it.confidence }.average().toFloat()
+            }
+            val complex = FormulaComplexity.isComplex(text, conf, region.height(), lineH, bar != null)
+            replacements[i] = AnalyzedPara(if (complex) region else p.box, text, true, false, conf, complex, if (complex) lineH else 0)
+        }
+        return paras.mapIndexedNotNull { i, p -> if (i in gone) null else replacements[i] ?: p }
     }
 }

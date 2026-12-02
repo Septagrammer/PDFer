@@ -7,7 +7,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -59,7 +61,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -296,6 +303,7 @@ private fun PageBody(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
                         )
                         is PageElement.Figure -> FigureImage(el)
+                        is PageElement.FormulaImage -> FormulaImageView(el, settings, highlight)
                     }
                 }
             }
@@ -382,6 +390,52 @@ private fun FigureImage(fig: PageElement.Figure) {
         )
     }
 }
+
+/**
+ * A complex formula as a crop of the original page. Scaled so its glyph height matches the current text
+ * size (dp per source pixel = font size / source body line height), never wider than the column. Light and
+ * Sepia multiply the crop onto the page color (no white box); Dark inverts it and screens it onto the page.
+ */
+@Composable
+private fun FormulaImageView(el: PageElement.FormulaImage, settings: ReaderSettings, highlight: String?) {
+    val bitmap by produceState<android.graphics.Bitmap?>(initialValue = null, el.path) {
+        value = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(el.path) }
+    }
+    val bmp = bitmap ?: return
+    val image = remember(bmp) { bmp.asImageBitmap() }
+    val hit = !highlight.isNullOrBlank() && SearchFold.matches(el.alt, highlight).isNotEmpty()
+    val dark = settings.theme == ReaderTheme.DARK
+    val filter = remember(dark) { if (dark) ColorFilter.colorMatrix(INVERT) else null }
+    val blend = if (dark) BlendMode.Screen else BlendMode.Multiply
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        val bodyLine = if (el.bodyLinePx > 0) el.bodyLinePx else el.heightPx.coerceAtLeast(1)
+        val scale = settings.fontSizeSp.toFloat() / bodyLine   // dp per source pixel
+        val width = minOf(el.widthPx * scale, maxWidth.value)
+        val height = width * el.heightPx / el.widthPx.coerceAtLeast(1)
+        Canvas(
+            Modifier
+                .size(width.dp, height.dp)
+                .then(if (hit) Modifier.border(2.dp, Color(0xFFFFB300)) else Modifier)
+                .semantics { contentDescription = el.alt }
+                .testTag("formulaImage")
+        ) {
+            drawImage(
+                image, dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt(), size.height.toInt()),
+                colorFilter = filter, blendMode = blend, filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
+            )
+        }
+    }
+}
+
+/** Luminance inversion for the Dark theme (alpha kept). */
+private val INVERT = ColorMatrix(
+    floatArrayOf(
+        -1f, 0f, 0f, 0f, 255f,
+        0f, -1f, 0f, 0f, 255f,
+        0f, 0f, -1f, 0f, 255f,
+        0f, 0f, 0f, 1f, 0f,
+    )
+)
 
 @Composable
 private fun CenteredNote(text: String, color: Color) {

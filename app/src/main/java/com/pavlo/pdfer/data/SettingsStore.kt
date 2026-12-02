@@ -33,8 +33,11 @@ data class ReaderSettings(
      * The key actually used for the per-page caches: options plus the document's language set
      * ("fast_e1_cs-en"). Caches written by the old fixed four-language engine ("fast_e1") never match.
      */
-    fun ocrVariant(languages: Collection<String>): String = "${ocrVariant}_${Languages.key(languages)}"
+    fun ocrVariant(languages: Collection<String>): String = "${ocrVariant}_${Languages.key(languages)}_$PIPELINE_VERSION"
 }
+
+/** Layout-cache pipeline version: bump when the stored layout changes meaning (p2 = formula images). */
+const val PIPELINE_VERSION = "p2"
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore("reader_settings")
 

@@ -169,11 +169,21 @@ private struct ReaderContent: View {
         case .paragraph(let t):
             RichLabel(text: ReaderText.attributed(t, kind: .body, settings: settings, palette: palette, highlight: model.highlight), identifier: id(t))
         case .formula(let t):
-            RichLabel(text: ReaderText.attributed(t, kind: .formula, settings: settings, palette: palette, highlight: nil))
+            RichLabel(text: ReaderText.attributed(t, kind: .formula, settings: settings, palette: palette, highlight: model.highlight), identifier: "formula.text")
                 .padding(.vertical, 2)
+        case .formulaImage(let url, _, _, let alt, let srcLine):
+            FormulaImageView(url: url, alt: alt, srcLine: srcLine, settings: settings,
+                             highlighted: matchesHighlight(alt)).padding(.vertical, 2)
         case .figure(let url, _, _):
             FigureImage(url: url).padding(.vertical, 4)
         }
+    }
+
+    private func matchesHighlight(_ t: String) -> Bool {
+        if let q = model.highlight, !q.trimmingCharacters(in: .whitespaces).isEmpty {
+            return t.range(of: q, options: searchOptions) != nil
+        }
+        return false
     }
 
     /// "paragraph.highlighted" when an active search highlight matches this text.

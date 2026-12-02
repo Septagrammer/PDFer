@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.pavlo.pdfer.PdferApp
 import com.pavlo.pdfer.data.ColumnSplitter
 import com.pavlo.pdfer.data.DocumentRef
+import com.pavlo.pdfer.data.FormulaComplexity
 import com.pavlo.pdfer.data.ImagePrep
 import com.pavlo.pdfer.data.LibraryRepository
 import com.pavlo.pdfer.data.Languages
@@ -233,8 +234,11 @@ class ReaderViewModel(
         index: Int, variant: String, paras: List<AnalyzedPara>, figures: List<Rect>, aligned: Bitmap,
     ): StoredPage {
         val keyed = ArrayList<Pair<Double, StoredElement>>()
+        var formulaImages = 0
         paras.forEachIndexed { i, p ->
-            keyed += i.toDouble() to StoredElement(text = p.text, formula = p.formula, heading = p.heading)
+            val crop = if (p.complex) cropFormula(index, variant, figures.size + formulaImages, p, aligned) else null
+            if (crop != null) formulaImages++
+            keyed += i.toDouble() to (crop ?: StoredElement(text = p.text, formula = p.formula, heading = p.heading))
         }
         figures.forEachIndexed { idx, box ->
             val safe = Rect(
@@ -258,8 +262,31 @@ class ReaderViewModel(
         return StoredPage(keyed.map { it.second })
     }
 
+    /**
+     * Crop a complex formula (its region plus [FormulaComplexity.CROP_PAD] x body line height on every side,
+     * clamped to the page) from the aligned colour page. Null (formula stays text) if the crop cannot be written.
+     */
+    private fun cropFormula(index: Int, variant: String, n: Int, p: AnalyzedPara, aligned: Bitmap): StoredElement? {
+        val pad = (p.bodyLinePx * FormulaComplexity.CROP_PAD).toInt()
+        val r = Rect(
+            (p.box.left - pad).coerceIn(0, aligned.width - 1), (p.box.top - pad).coerceIn(0, aligned.height - 1),
+            (p.box.right + pad).coerceIn(1, aligned.width), (p.box.bottom + pad).coerceIn(1, aligned.height),
+        )
+        if (r.width() < 8 || r.height() < 8) return null
+        val crop = Bitmap.createBitmap(aligned, r.left, r.top, r.width(), r.height())
+        val file = library.figureFile(docId, index, variant, n)
+        val ok = runCatching { FileOutputStream(file).use { crop.compress(Bitmap.CompressFormat.PNG, 100, it) } }.getOrDefault(false)
+        crop.recycle()
+        if (!ok) return null
+        return StoredElement(
+            image = file.absolutePath, formula = true, w = r.width(), h = r.height(),
+            alt = p.text, lh = p.bodyLinePx,
+        )
+    }
+
     private fun StoredPage.toElements(): List<PageElement> = elements.mapNotNull { e ->
         when {
+            e.image != null && e.alt != null -> PageElement.FormulaImage(e.image, e.alt, e.w, e.h, e.lh)
             e.image != null -> PageElement.Figure(e.image, e.w, e.h)
             e.text != null && e.heading -> PageElement.Heading(e.text)
             e.text != null && e.formula -> PageElement.Formula(e.text)
@@ -275,6 +302,7 @@ class ReaderViewModel(
                 is PageElement.Paragraph -> it.text
                 is PageElement.Heading -> it.text
                 is PageElement.Formula -> it.text
+                is PageElement.FormulaImage -> it.alt
                 else -> null
             }
         }.joinToString("\n\n")

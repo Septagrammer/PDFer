@@ -17,6 +17,11 @@ object MathText {
         "=+−*×÷^√∫∑∏∂≈≅≤≥≠≡±∓·∞∝→←↔αβγδεζηθικλμνξπρστυφχψωΓΔΘΛΞΠΣΦΨΩ²³¹⁰⁴⁵⁶⁷⁸⁹ⁿₐₓ₀₁₂₃₄₅"
     private const val BRACKETS = "()[]{}<>|/"
 
+    private const val OPERATORS = "=+−×÷^√∫∑∏∂≈≅≤≥≠≡±∓∞∝→←↔"
+
+    /** True when [s] has a math operator/relation or a Greek letter (brackets, digits and slashes alone do not count). */
+    fun hasOperator(s: String): Boolean = s.any { it in OPERATORS || it in '\u0370'..'\u03FF' }
+
     fun isFormulaLike(s: String): Boolean {
         val t = s.trim()
         if (t.length < 3) return false

@@ -149,7 +149,7 @@ No language picker: detection is automatic, read-only "Detected language: X" in 
     Language ID for Latin (`data/LanguageDetector.kt`, `LanguageId.kt`, `Languages.kt`).
     English-only docs keep the eng+rus+ukr+ces engine (eng-only measured worse).
 - Cache variant includes the language set, so old 4-language caches miss.
-  iOS: `<q>_<e>_l<count>-<fnv1a8>`; Android: `<q>_<e>_<sorted codes>`.
+  Both platforms also append a pipeline version (p2 for searchable formula crops).
 - Shared post-OCR rules (keep identical; change both platforms together):
   - Czech (`CzechText`), only when `cs` detected and the text has a Czech letter
     (ěščřžůťďň): d/t/l + apostrophe-like (' ’ ` ´ ʼ) + letters → ď/ť/ľ (English suffixes
@@ -171,8 +171,20 @@ No language picker: detection is automatic, read-only "Detected language: X" in 
 - Measured (synthetic pages from the shared sentences, clean + scan-degraded):
   all 22 detected correctly on both platforms. CER ≤ 0.03 for most languages; weakest:
   iOS fi scan 0.065, cs scan 0.051; Android hi clean 0.029 (FAST), ar clean 0.028,
-  ja clean 0.024. Czech diacritic recall on iOS is limited by Vision (ť/Ť/Ď ~0.2–0.5:
-  carons dropped, not repairable without guessing).
+  ja clean 0.024. On the separate 12-page Czech corpus, the iOS 27.2 system spelling
+  dictionary raised diacritic recall from 0.814 to 0.886 on iPhone 17. Correction
+  requires a single valid candidate. Without the dictionary the original word is kept.
+  Czech upscaling is disabled by default. Android BEST uses multiple recognition
+  scales for Devanagari and Arabic. On the Hindi clean fixture BEST CER fell from
+  0.058 to 0, while FAST retained its single-scale result of 0.029.
+- Complex formula elements store a crop, recognized text and source line height.
+  Search uses the text and the reader scales and themes the crop at display time.
+  On iOS a low-confidence inline expression can remain text when the embedded
+  PDF line or a second recognition of the crop confirms it and no fraction bar
+  or neighbouring ink indicates a larger expression. On the formula fixture,
+  four complex expressions produced four crops on both clean and degraded pages.
+  Of the simple expressions found, 100% stayed text on the clean page and 60%
+  on the degraded page. Czech dictionary repair skips numeric rows of names.
 
 ## Verified on emulator (2026-06-28)
 Enhance gives a large accuracy jump on a deliberately tilted+noisy two-column test

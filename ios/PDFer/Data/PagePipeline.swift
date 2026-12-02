@@ -6,6 +6,13 @@ struct ResolvedPara: Equatable {
     var text: String
     var formula: Bool
     var heading: Bool
+    /// Median line height of the paragraph's own lines (px).
+    var lineHeightPx: Int = 0
+    /// Mean OCR confidence of the paragraph's lines.
+    var confidence: Float = 1
+    /// Page body line height used by the heading rule (px; 0 = unknown).
+    var bodyLinePx: Int = 0
+    var confirmedInline = false
 }
 
 /// Heading detection against page-wide medians (consistent across columns). A heading is
@@ -41,10 +48,14 @@ enum HeadingDetector {
         return paras.compactMap { p in
             let collapsed = Reflow.collapse(p.text)
             if collapsed.isEmpty { return nil }
-            let heading = isHeading(p, collapsed)
+            let equation = collapsed.count <= 36 && collapsed.contains("=")
+                && collapsed.split(whereSeparator: { $0.isWhitespace }).allSatisfy { $0.count <= 5 }
+                && !collapsed.contains { [.cjk, .hangul, .arabic, .devanagari].contains(ScriptGroup.ofChar($0)) }
+            let heading = isHeading(p, collapsed) && !(equation && !MathText.isFormulaLike(collapsed))
             // Headings stay headings; only non-heading lines are tested for formula-ness.
             return ResolvedPara(box: p.box, text: collapsed,
-                                formula: !heading && MathText.isFormulaLike(collapsed), heading: heading)
+                                formula: !heading && (equation || MathText.isFormulaLike(collapsed)), heading: heading,
+                                lineHeightPx: p.lineHeightPx, confidence: p.confidence, bodyLinePx: median)
         }
     }
 }
@@ -68,9 +79,13 @@ struct PagePipeline {
         let rendered = try await source.render(index)
         try Task.checkCancellation()
         var aligned = rendered
+        var deskewed = false
         if s.enhance {
             let angle = ImagePrep.estimateSkewDegrees(rendered)
-            if abs(angle) >= ImagePrep.minSkew { aligned = ImagePrep.rotate(rendered, angle) }
+            if abs(angle) >= ImagePrep.minSkew {
+                aligned = ImagePrep.rotate(rendered, angle)
+                deskewed = true
+            }
         }
         // Vision gets the deskewed, lighting-flattened grayscale page: binarizing before Vision measurably lowered
         // accuracy on small diacritics (Czech caron letters). The binarized copy is only used
@@ -114,23 +129,66 @@ struct PagePipeline {
         let rtl = OCRLanguages.isRTL(pageLangs.isEmpty ? docLangs : pageLangs)
         try Task.checkCancellation()
 
-        // Czech caron repair only when Czech was detected. RTL pages read columns right to left.
+        // Czech only: normalize carons, then re-read each band from an upscaled copy and merge per line.
+        let isCzech = known.contains("cs")
         bands = bands.map { Band(lines: Self.czechRepair($0.lines, languages: known), isHeader: $0.isHeader) }
+        if isCzech, CzechOptions.upscale != .off {
+            let ordered = (docLangs + pageLangs).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+            let mode: OCRLanguageMode = .hints(OCRLanguages.hints(for: ordered.isEmpty ? ["cs"] : ordered))
+            let up = try await recognize(ocrImg, layoutBands, s.quality, mode, upscale: CzechOptions.upscale)
+            bands = zip(bands, up).map { b, u in
+                Band(lines: CzechReread.merge(base: b.lines, upscaled: Self.czechRepair(u.lines, languages: known)),
+                     isHeader: b.isHeader)
+            }
+        }
+        try Task.checkCancellation()
         if rtl {
             bands = bands.filter { $0.isHeader } + bands.filter { !$0.isHeader }.reversed()
         }
-        let paras = bands.flatMap { ParagraphBuilder.group($0.lines, rtl: rtl) }
+        var paras = bands.flatMap { ParagraphBuilder.group($0.lines, rtl: rtl) }
+        if isCzech, CzechOptions.dictionary, let fixer = CzechRepair.system {
+            paras = fixer.repair(paras)        // word decisions are cached; cheap after the first pages
+        }
         try Task.checkCancellation()
 
-        let resolved = HeadingDetector.resolve(paras)
+        var resolved = FormulaComplexity.mergeFractions(HeadingDetector.resolve(paras), in: analysisImg)
+        for i in resolved.indices {
+            let p = resolved[i]
+            guard p.formula, p.confidence < FormulaComplexity.minConfidence,
+                  p.box.height <= Int(1.6 * Double(p.bodyLinePx)) else { continue }
+            let box = FormulaComplexity.cropRect(box: p.box, linePx: p.bodyLinePx * 3,
+                                                  pageWidth: aligned.width, pageHeight: aligned.height)
+            let extent = FormulaComplexity.includingNearbyInk(p.box, line: p.bodyLinePx, image: analysisImg,
+                                                              neighbours: resolved.map { $0.box })
+            guard p.box.left - extent.left < p.bodyLinePx else { continue }
+            if !deskewed, let native = await source.embeddedLine(index, at: box, width: rendered.width, height: rendered.height),
+               Self.isLinearExpression(native),
+               native.filter({ !$0.isWhitespace }).lowercased() == p.text.precomposedStringWithCompatibilityMapping.filter({ !$0.isWhitespace }).lowercased() {
+                resolved[i].text = native
+                resolved[i].confirmedInline = true
+                continue
+            }
+            guard Self.isLinearExpression(p.text) else { continue }
+            let second = try await ocr.recognizeLines(ocrImg.cropped(box), quality: .fast, mode: .hints(["en-US"]))
+            if second.count == 1 {
+                resolved[i].confirmedInline = second[0].text.filter { !$0.isWhitespace } == p.text.filter { !$0.isWhitespace }
+            }
+        }
         let figures = FigureFinder.find(aligned, textBoxes: resolved.map { $0.box })
-        let stored = buildStored(index: index, variant: v, paras: resolved, figures: figures, aligned: aligned)
+        let stored = buildStored(index: index, variant: v, paras: resolved, figures: figures, aligned: aligned,
+                                 barImage: analysisImg)
         try Task.checkCancellation()
         repo.saveLayout(docId, index, v, stored)
         return stored.toElements(dir: repo.layoutDir(docId))
     }
 
     // MARK: language-aware recognition
+
+    private static func isLinearExpression(_ text: String) -> Bool {
+        guard text.contains(where: { "=+*/^_".contains($0) }) else { return false }
+        return text.unicodeScalars.allSatisfy { $0.isASCII && ($0.properties.isAlphabetic ||
+            CharacterSet.decimalDigits.contains($0) || " =+-*/^_().".unicodeScalars.contains($0)) }
+    }
 
     /// Runs the Czech caron normalizer (`OCREngine.normalizeCzech`, unchanged rule) over one
     /// recognized band, but only when Czech is among the detected languages.
@@ -158,12 +216,20 @@ struct PagePipeline {
     }
 
     private func recognize(_ img: PixelImage, _ rects: [(PxRect, Bool)], _ q: OcrQuality,
-                           _ mode: OCRLanguageMode) async throws -> [Band] {
+                           _ mode: OCRLanguageMode, upscale: CzechUpscale = .off) async throws -> [Band] {
         var out: [Band] = []
         for (rect, header) in rects {
-            let sub = rects.count == 1 ? img : img.cropped(rect)
+            var sub = rects.count == 1 ? img : img.cropped(rect)
+            var f = 1.0
+            if upscale != .off { (sub, f) = CzechReread.prepare(sub, upscale) }
             let lines = try await ocr.recognizeLines(sub, quality: q, mode: mode).map { l -> OCRLine in
-                var m = l; m.box = l.box.offset(dx: rect.left, dy: rect.top); return m
+                var m = l
+                if f != 1 {
+                    // Back to page pixels (conservative rounding keeps the box around the glyphs).
+                    m.box = PxRect(left: Int((Double(l.box.left) / f).rounded(.down)), top: Int((Double(l.box.top) / f).rounded(.down)),
+                                   right: Int((Double(l.box.right) / f).rounded(.up)), bottom: Int((Double(l.box.bottom) / f).rounded(.up)))
+                }
+                m.box = m.box.offset(dx: rect.left, dy: rect.top); return m
             }
             out.append(Band(lines: lines, isHeader: header))
         }
@@ -193,14 +259,45 @@ struct PagePipeline {
         return score(auto) >= score(hinted) - 0.01 && Double(a) >= Double(h) * 0.8
     }
 
+    /// A complex formula becomes an image element (crop of the aligned color page + `alt` text);
+    /// nil keeps it as text (simple formula, or the crop could not be written).
+    private func formulaImageElement(_ p: ResolvedPara, index: Int, variant: String, number: Int,
+                                     aligned: PixelImage, barImage: PixelImage?, neighbours: [PxRect], dir: URL) -> StoredElement? {
+        let c = FormulaComplexity.evaluate(text: p.text, confidence: p.confidence, regionHeightPx: p.box.height,
+                                           bodyLinePx: p.bodyLinePx) {
+            guard let barImage else { return false }
+            return FormulaComplexity.hasFractionBar(in: barImage, box: p.box)
+        }
+        if c == .lowConfidence, p.confirmedInline,
+           let barImage, !FormulaComplexity.hasFractionBar(in: barImage, box: p.box) { return nil }
+        if c.isEmpty { return nil }
+        let line = p.bodyLinePx > 0 ? p.bodyLinePx : max(p.lineHeightPx, 1)
+        let ink = FormulaComplexity.includingNearbyInk(p.box, line: line, image: barImage ?? aligned, neighbours: neighbours)
+        let rect = FormulaComplexity.cropRect(box: ink, linePx: line, pageWidth: aligned.width, pageHeight: aligned.height)
+        guard rect.width >= 4, rect.height >= 4 else { return nil }
+        let name = repo.figureName(index, variant, number)
+        guard let png = aligned.cropped(rect).pngData(),
+              (try? png.write(to: dir.appendingPathComponent(name), options: .atomic)) != nil else { return nil }
+        return StoredElement(text: p.text, image: name, formula: true, w: rect.width, h: rect.height,
+                             alt: p.text, lh: p.bodyLinePx > 0 ? p.bodyLinePx : p.lineHeightPx)
+    }
+
     /// Crop figures from the aligned color page and interleave them with paragraphs by position.
     private func buildStored(index: Int, variant: String, paras: [ResolvedPara],
-                             figures: [PxRect], aligned: PixelImage) -> StoredPage {
+                             figures: [PxRect], aligned: PixelImage, barImage: PixelImage? = nil) -> StoredPage {
         var keyed: [(Double, StoredElement)] = []
-        for (i, p) in paras.enumerated() {
-            keyed.append((Double(i), StoredElement(text: p.text, formula: p.formula, heading: p.heading)))
-        }
         let dir = repo.ensureLayoutDir(docId)
+        var formulaImages = 0
+        for (i, p) in paras.enumerated() {
+            if p.formula, !p.heading,
+               let el = formulaImageElement(p, index: index, variant: variant, number: figures.count + formulaImages,
+                                            aligned: aligned, barImage: barImage, neighbours: paras.map { $0.box } + figures, dir: dir) {
+                formulaImages += 1
+                keyed.append((Double(i), el))
+            } else {
+                keyed.append((Double(i), StoredElement(text: p.text, formula: p.formula, heading: p.heading)))
+            }
+        }
         for (idx, box) in figures.enumerated() {
             let safe = PxRect(left: min(max(box.left, 0), aligned.width - 1),
                               top: min(max(box.top, 0), aligned.height - 1),
@@ -228,6 +325,7 @@ extension Array where Element == PageElement {
         compactMap { e -> String? in
             switch e {
             case .paragraph(let t), .heading(let t), .formula(let t): return t
+            case .formulaImage(_, _, _, let alt, _): return alt
             case .figure: return nil
             }
         }.joined(separator: "\n\n")

@@ -23,7 +23,7 @@ final class MultilingualPipelineTests: XCTestCase {
 
     private func texts(_ els: [PageElement]) -> [String] {
         els.compactMap { e -> String? in
-            switch e { case .paragraph(let t), .heading(let t), .formula(let t): return t; case .figure: return nil }
+            switch e { case .paragraph(let t), .heading(let t), .formula(let t), .formulaImage(_, _, _, let t, _): return t; case .figure: return nil }
         }
     }
 

@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.pavlo.pdfer.data.AnalyzedPage
+import com.pavlo.pdfer.data.AnalyzedPara
 import com.pavlo.pdfer.data.OcrQuality
 import com.pavlo.pdfer.data.PagePipeline
 import com.pavlo.pdfer.data.TessManager
@@ -242,6 +243,87 @@ class QualityBenchmarkTest {
             atMost("formulas", variant, "cer", cerSum / formulas.size, if (variant == "clean") 0.6 else 0.7)
             assertTrue("Cyrillic look-alike in formulas: ${res.text()}", res.text().none { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.CYRILLIC })
             Log.i("BENCH", "BENCH formulas $variant ocr=" + res.paras.joinToString(" | ") { (if (it.formula) "F:" else "P:") + it.text })
+            res.aligned.recycle(); page.recycle()
+        }
+    }
+
+    // ---------------- (d2) complex formulas become images ----------------
+
+    /**
+     * Complex formulas (stacked fraction drawn with a bar, integral with limits, sum with Greek letters, square
+     * root) each sit on a page under a body paragraph, as display math does. Each must come back as a formula
+     * image (complex = true, non-empty alt = the recognized text). A page of simple formulas must keep the
+     * confidently read ones as text.
+     */
+    private fun bodyPage(draw: Canvas.(Float, Float, android.text.TextPaint) -> ClosedFloatingPointRange<Float>): Pair<android.graphics.Bitmap, ClosedFloatingPointRange<Float>> {
+        val page = ScanCorpus.newPage()
+        val c = Canvas(page)
+        val y = 150f + ScanCorpus.paragraph(c, EN[0] + " " + EN[1], ScanCorpus.MARGIN, 150f, ScanCorpus.PAGE_W - 2 * ScanCorpus.MARGIN, ScanCorpus.textPaint(false, 11f)) + 140f
+        val rows = c.draw(ScanCorpus.MARGIN + 80f, y, ScanCorpus.textPaint(false, 13f))
+        return page to rows
+    }
+
+    private fun complexCase(name: String, draw: Canvas.(Float, Float, android.text.TextPaint) -> ClosedFloatingPointRange<Float>) {
+        for ((vi, variant) in listOf("clean", "scan").withIndex()) {
+            val (page, rows) = bodyPage(draw)
+            val res = analyze(page, variant, "complex_$name", 61 + vi)
+            val sx = res.aligned.width / ScanCorpus.PAGE_W.toFloat()
+            Log.i("BENCH", "BENCH complex-$name $variant paras=" + res.paras.joinToString(" | ") { "[${it.box.top / sx}..${it.box.bottom / sx}] " + (if (it.complex) "IMG:" else if (it.formula) "F:" else "P:") + it.text.take(40) + " c=" + it.confidence })
+            val hits = res.paras.filter { it.formula && it.box.centerY() / sx in rows }
+            val img = hits.any { it.complex && it.text.isNotBlank() && it.bodyLinePx > 0 }
+            atLeast("complex-$name", variant, "image", if (img) 1.0 else 0.0, 1.0)
+            res.aligned.recycle(); page.recycle()
+        }
+    }
+
+    private val black = Paint().apply { color = android.graphics.Color.BLACK }
+
+    @Test fun complexFraction() = complexCase("fraction") { x0, y, fp ->
+        val barW = fp.measureText("a+b") + 24f
+        drawText("a+b", x0 + 10f, y + 2f, fp)
+        drawRect(x0, y + 8f, x0 + barW, y + 11f, black)
+        drawText("2", x0 + barW / 2 - fp.measureText("2") / 2, y + fp.textSize + 8f, fp)
+        drawText("= c", x0 + barW + 30f, y + 14f, fp)
+        (y - fp.textSize - 10f)..(y + fp.textSize + 30f)
+    }
+
+    @Test fun complexIntegral() = complexCase("integral") { x0, y, fp ->
+        drawText("∫", x0, y + 20f, ScanCorpus.textPaint(false, 26f))
+        drawText("b", x0 + 38f, y - 28f, ScanCorpus.textPaint(false, 9f))
+        drawText("a", x0 + 8f, y + 62f, ScanCorpus.textPaint(false, 9f))
+        drawText("x dx = 9", x0 + 70f, y + 14f, fp)
+        (y - 70f)..(y + 80f)
+    }
+
+    @Test fun complexSumWithGreek() = complexCase("sum") { x0, y, fp ->
+        ScanCorpus.formula(this, "Σ α_i β_i = π", x0, y, fp)
+        (y - fp.textSize)..(y + 20f)
+    }
+
+    @Test fun complexSquareRoot() = complexCase("sqrt") { x0, y, fp ->
+        drawText("√", x0, y, ScanCorpus.textPaint(false, 18f))
+        ScanCorpus.formula(this, "x^2 + y^2", x0 + 38f, y, fp)
+        drawRect(x0 + 34f, y - 30f, x0 + 34f + fp.measureText("x2 + y2") + 14f, y - 28f, black)
+        ScanCorpus.formula(this, " = r", x0 + 38f + fp.measureText("x2 + y2") + 14f, y, fp)
+        (y - 36f)..(y + 14f)
+    }
+
+    @Test fun simpleFormulasStayText() {
+        val simple = listOf("y = 3x + 2", "(a+b)/2 = c", "x + y = 10", "f(x) = 3x - 2")
+        for ((vi, variant) in listOf("clean", "scan").withIndex()) {
+            val (page, _) = bodyPage { x0, y0, fp ->
+                var y = y0
+                for (f in simple) { ScanCorpus.formula(this, f, x0, y, fp); y += 110f }
+                y0..y
+            }
+            val res = analyze(page, variant, "simple_formulas", 71 + vi)
+            Log.i("BENCH", "BENCH simple $variant paras=" + res.paras.joinToString(" | ") { (if (it.complex) "IMG:" else if (it.formula) "F:" else "P:") + it.text.take(40) + " c=" + it.confidence })
+            for (p in res.paras.filter { it.complex }) { assertTrue("empty alt", p.text.isNotBlank()); assertTrue("no body line height", p.bodyLinePx > 0) }
+            for (p in res.paras.filter { it.formula && !it.complex }) {
+                assertTrue("text formula '${p.text}' conf=${p.confidence} should be confident and symbol-free",
+                    p.confidence >= 80f && !com.pavlo.pdfer.data.FormulaComplexity.hasComplexSymbol(p.text))
+            }
+            atLeast("simple-formulas", variant, "text_formulas", res.paras.count { it.formula && !it.complex }.toDouble(), if (variant == "clean") 1.0 else 0.0)
             res.aligned.recycle(); page.recycle()
         }
     }

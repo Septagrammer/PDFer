@@ -36,6 +36,32 @@ object ImagePrep {
         return otsu(gray).also { if (it != gray) gray.recycle() }
     }
 
+    /**
+     * Median height (px) of the text lines of a binarized page, from the row ink profile: runs of rows
+     * with ink (gaps of up to 2 rows bridged) of at least 8 px. 0 when no line is found. Includes
+     * ascenders, descenders and above/below-base marks, so it is the "line box" Tesseract normalises.
+     */
+    fun estimateLineHeight(bin: Bitmap): Int {
+        val w = bin.width; val h = bin.height
+        val px = IntArray(w * h)
+        bin.getPixels(px, 0, w, 0, 0, w, h)
+        val minInk = (w * 0.003f).toInt().coerceAtLeast(3)
+        val runs = ArrayList<Int>()
+        var start = -1; var lastInk = -1
+        for (y in 0 until h) {
+            var n = 0
+            val row = y * w
+            for (x in 0 until w) if (luma(px[row + x]) < 128) n++
+            if (n >= minInk) {
+                if (start < 0) start = y else if (y - lastInk > 3) { runs += lastInk - start + 1; start = y }
+                lastInk = y
+            }
+        }
+        if (start >= 0) runs += lastInk - start + 1
+        val lines = runs.filter { it >= 8 }.sorted()
+        return if (lines.isEmpty()) 0 else lines[lines.size / 2]
+    }
+
     internal fun luma(p: Int): Int =
         (Color.red(p) * 77 + Color.green(p) * 150 + Color.blue(p) * 29) shr 8
 

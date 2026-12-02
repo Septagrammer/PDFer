@@ -7,10 +7,10 @@ final class ReaderSettingsTests: XCTestCase {
     private var tag: String { OCRLanguages.cacheTag }
 
     func testExactFormat() {
-        XCTAssertEqual(variant(.fast, true), "fast_e1_\(tag)")
-        XCTAssertEqual(variant(.fast, false), "fast_e0_\(tag)")
-        XCTAssertEqual(variant(.best, true), "best_e1_\(tag)")
-        XCTAssertEqual(variant(.best, false), "best_e0_\(tag)")
+        XCTAssertEqual(variant(.fast, true), "fast_e1_\(tag)_p2")
+        XCTAssertEqual(variant(.fast, false), "fast_e0_\(tag)_p2")
+        XCTAssertEqual(variant(.best, true), "best_e1_\(tag)_p2")
+        XCTAssertEqual(variant(.best, false), "best_e0_\(tag)_p2")
     }
     func testLanguageSetIsPartOfTheKey() {
         let s = ReaderSettings()
@@ -33,7 +33,7 @@ final class ReaderSettingsTests: XCTestCase {
     }
     func testDefaults() {
         let s = ReaderSettings()
-        XCTAssertEqual(s.ocrVariant, "fast_e1_\(tag)")
+        XCTAssertEqual(s.ocrVariant, "fast_e1_\(tag)_p2")
         XCTAssertEqual(s.theme, .light)
         XCTAssertFalse(s.justify)
     }

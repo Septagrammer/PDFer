@@ -44,6 +44,8 @@ struct TextPara: Equatable {
     var box: PxRect
     var text: String
     var lineHeightPx: Int = 0
+    /// Mean Vision confidence of the paragraph's lines, 0...1 (1 when unknown).
+    var confidence: Float = 1
 }
 
 /// One ordered piece of a reflowed page.
@@ -53,6 +55,10 @@ enum PageElement: Equatable {
     case formula(String)
     /// `url` is the cropped image file (original colors, deskewed).
     case figure(url: URL, width: Int, height: Int)
+    /// A complex formula shown as a crop of the (deskewed) page. `alt` is the recognized text
+    /// (search + accessibility label); `srcLine` is the page's body line height in crop pixels
+    /// (0 = unknown), used to scale the image to the reader's text size.
+    case formulaImage(url: URL, width: Int, height: Int, alt: String, srcLine: Int)
 }
 
 /// On-disk cache form of a page layout. `image` is a file name relative to the
@@ -68,11 +74,15 @@ struct StoredElement: Codable, Equatable {
     var heading: Bool = false
     var w: Int = 0
     var h: Int = 0
+    /// Formula image only: the recognized text (`image` + `alt` = formula image; `image` alone = figure).
+    var alt: String? = nil
+    /// Formula image only: body line height of the source page, in crop pixels.
+    var lh: Int = 0
 
     init(text: String? = nil, image: String? = nil, formula: Bool = false,
-         heading: Bool = false, w: Int = 0, h: Int = 0) {
+         heading: Bool = false, w: Int = 0, h: Int = 0, alt: String? = nil, lh: Int = 0) {
         self.text = text; self.image = image; self.formula = formula
-        self.heading = heading; self.w = w; self.h = h
+        self.heading = heading; self.w = w; self.h = h; self.alt = alt; self.lh = lh
     }
 
     // Tolerant decoding: missing keys take defaults, unknown keys are ignored.
@@ -84,6 +94,8 @@ struct StoredElement: Codable, Equatable {
         heading = try c.decodeIfPresent(Bool.self, forKey: .heading) ?? false
         w = try c.decodeIfPresent(Int.self, forKey: .w) ?? 0
         h = try c.decodeIfPresent(Int.self, forKey: .h) ?? 0
+        alt = try c.decodeIfPresent(String.self, forKey: .alt)
+        lh = try c.decodeIfPresent(Int.self, forKey: .lh) ?? 0
     }
 }
 
@@ -91,6 +103,9 @@ extension StoredPage {
     /// Convert to display elements; `dir` is the directory holding the figure crops.
     func toElements(dir: URL) -> [PageElement] {
         elements.compactMap { e in
+            if let img = e.image, let alt = e.alt {
+                return .formulaImage(url: dir.appendingPathComponent(img), width: e.w, height: e.h, alt: alt, srcLine: e.lh)
+            }
             if let img = e.image { return .figure(url: dir.appendingPathComponent(img), width: e.w, height: e.h) }
             guard let t = e.text else { return nil }
             if e.heading { return .heading(t) }
@@ -119,7 +134,11 @@ struct ReaderSettings: Equatable, Codable {
     /// Format `<fast|best>_<e0|e1>_<tag>`, e.g. `fast_e1_l22-1a2b3c4d`.
     var ocrVariant: String { ocrVariant(languages: OCRLanguages.supportedCodes) }
 
+    /// Version of the page pipeline output. Bump when the stored layout changes so old caches miss.
+    /// p2: formula images (`alt`/`lh` fields) and Czech upscale re-read + dictionary repair.
+    static let pipelineVersion = "p2"
+
     func ocrVariant(languages: [String]) -> String {
-        "\(quality.rawValue)_\(enhance ? "e1" : "e0")_\(OCRLanguages.cacheTag(for: languages))"
+        "\(quality.rawValue)_\(enhance ? "e1" : "e0")_\(OCRLanguages.cacheTag(for: languages))_\(Self.pipelineVersion)"
     }
 }
