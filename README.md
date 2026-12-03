@@ -1,84 +1,85 @@
 # PDFer
 
-Приложение для Android и iPhone/iPad для чтения PDF, в том числе плохих сканов.
-Текст распознаётся прямо на устройстве, порядок колонок сохраняется, страница
-показывается как удобный переформатированный текст с картинками, поиском и
-настройками чтения. Кнопка «оригинал» показывает исходную страницу.
+An Android and iPhone/iPad app for reading PDFs, including badly scanned ones.
+Text is recognized directly on the device, column order is preserved, and the
+page is shown as a convenient reflowed text with images, search and reading
+settings. An "original" button shows the source page.
 
-## Возможности
+## Features
 
-- Открытие PDF из системного выбора файлов или через «Открыть с помощью».
-- Распознавание 22 языков с автоматическим определением языка документа:
-  арабский, чешский, датский, немецкий, английский, испанский, финский,
-  французский, хинди, индонезийский, итальянский, японский, корейский,
-  нидерландский, польский, португальский, румынский, русский, шведский,
-  турецкий, украинский, вьетнамский. Арабский показывается справа налево.
-- Колонки, таблицы, заголовки, простые формулы и картинки на странице.
-- Поиск по документу, сохранение последней страницы, просмотр оригинала.
-- Светлая, сепия и тёмная темы, размер и интервал текста, шрифт с засечками,
-  выравнивание по ширине.
+- Open a PDF from the system file picker or via "Open with".
+- Recognition of 22 languages with automatic detection of the document language:
+  Arabic, Czech, Danish, German, English, Spanish, Finnish, French, Hindi,
+  Indonesian, Italian, Japanese, Korean, Dutch, Polish, Portuguese, Romanian,
+  Russian, Swedish, Turkish, Ukrainian, Vietnamese. Arabic is shown
+  right-to-left.
+- Columns, tables, headings, simple formulas and images on the page.
+- Full-text search, last-page saving, viewing the original.
+- Light, sepia and dark themes, text size and spacing, serif font, justified
+  alignment.
 
-## Платформы
+## Platforms
 
-- **Android** (8.0+): распознавание через Tesseract. Модели английского,
-  русского, украинского и чешского встроены, остальные языки и режим Best
-  скачиваются по требованию. Без сети приложение читает тем, что есть, и
-  предлагает повторить загрузку.
-- **iOS** (17+): распознавание через Apple Vision, ничего не скачивается.
-  Fast и Best различаются только языковой коррекцией. Финский и хинди
-  доступны на новых версиях iOS.
+- **Android** (8.0+): recognition via Tesseract. The English, Russian, Ukrainian
+  and Czech models are bundled; other languages and the Best mode are downloaded
+  on demand. Offline, the app reads with what it has and offers to retry the
+  download.
+- **iOS** (17+): recognition via Apple Vision, nothing is downloaded. Fast and
+  Best differ only in language correction. Finnish and Hindi are available on
+  newer iOS versions.
 
-## Данные
+## Data
 
-Импортированный PDF хранится только в private storage приложения. Библиотека
-фиксируется атомарно до того, как документ появится в интерфейсе; повторный
-импорт тех же байтов не создаёт дубликат. Кэш распознавания удаляется вместе с
-документом. Удаление требует подтверждения.
+An imported PDF is stored only in the app's private storage. The library is
+committed atomically before a document appears in the UI; re-importing the same
+bytes does not create a duplicate. The recognition cache is deleted together
+with the document. Deletion requires confirmation.
 
-## Общая библиотека
+## Shared core
 
-Разбор страницы (рендер, распознавание, колонки, заголовки, формулы) вынесен в две
-библиотеки внутри репозитория: Gradle-модуль `pdfcore/` и Swift-пакет `ios/PDFerCore`.
-Их использует само приложение и Lectus, который подключает этот репозиторий как git
-submodule. Хранилище, настройки, кэш, поиск и интерфейс остаются в приложении.
+Page analysis (rendering, recognition, columns, headings, formulas) is split into
+two libraries inside the repository: the Gradle module `pdfcore/` and the Swift
+package `ios/PDFerCore`. They are used by the app itself and by Lectus, which
+includes this repository as a git submodule. Storage, settings, cache, search and
+UI stay in the app.
 
-## Сборка и тесты
+## Build and tests
 
-Android, нужны Android SDK и JDK 21. Из iCloud-копии репозитория собирать через
-временную копию (см. `CLAUDE.md`):
+Android: requires the Android SDK and JDK 21. From the iCloud copy of the
+repository, build via a temporary copy (see `CLAUDE.md`):
 
 ```sh
 export JAVA_HOME=/opt/homebrew/opt/openjdk@21
 ./gradlew :app:assembleDebug :app:testDebugUnitTest :pdfcore:testDebugUnitTest
-./gradlew :app:connectedDebugAndroidTest :pdfcore:connectedDebugAndroidTest   # нужен эмулятор или устройство
+./gradlew :app:connectedDebugAndroidTest :pdfcore:connectedDebugAndroidTest   # needs an emulator or device
 ```
 
-iOS, нужны Xcode и XcodeGen:
+iOS: requires Xcode and XcodeGen:
 
 ```sh
 cd ios
-xcodegen generate          # создаёт PDFer.xcodeproj (в git не хранится)
+xcodegen generate          # creates PDFer.xcodeproj (not stored in git)
 xcodebuild -project PDFer.xcodeproj -scheme PDFer \
   -destination 'platform=iOS Simulator,name=iPhone 17' \
   -derivedDataPath "$TMPDIR/pdfer-dd" build test
 ```
 
-Тесты включают замеры качества на синтетических «сканах» (наклон, шум, размытие,
-JPEG) с известным текстом: ошибки распознавания по языкам, порядок колонок,
-таблицы, формулы, заголовки и картинки.
+The tests include quality measurements on synthetic "scans" (skew, noise, blur,
+JPEG) with known text: recognition error rates per language, column order,
+tables, formulas, headings and images.
 
-## Ограничения
+## Limitations
 
-- Проверено на эмуляторе Android и симуляторе iOS; на реальных устройствах и на
-  настоящих бумажных сканах качество не измерялось.
-- Сложные формулы могут отображаться фрагментом исходной страницы. Поиск по ним
-  использует распознанный текст и может пропустить искажённый символ.
-- На iOS PDFer использует системный чешский словарь для восстановления диакритики,
-  когда подходит единственный вариант. Некоторые гачеки по-прежнему теряются.
-- Болгарский, хорватский, эстонский, греческий, венгерский, латышский,
-  литовский, словацкий и словенский пока не поддерживаются.
+- Tested on the Android emulator and iOS simulator; quality has not been measured
+  on real devices or on real paper scans.
+- Complex formulas may be shown as a fragment of the source page. Search over them
+  uses the recognized text and may miss a distorted character.
+- On iOS, PDFer uses the system Czech dictionary to restore diacritics when a
+  single candidate fits. Some háčeks are still lost.
+- Bulgarian, Croatian, Estonian, Greek, Hungarian, Latvian, Lithuanian, Slovak
+  and Slovenian are not yet supported.
 
-## Лицензия
+## License
 
-[PolyForm Noncommercial 1.0.0](LICENSE). Использование, изменения и
-распространение разрешены только для некоммерческих целей по её условиям.
+[PolyForm Noncommercial 1.0.0](LICENSE). Use, modification and distribution are
+permitted for noncommercial purposes only, under its terms.
